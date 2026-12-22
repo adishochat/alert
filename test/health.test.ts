@@ -273,7 +273,7 @@ describe('sources', () => {
     mend('site')
     await run(1)
     failSource('site')
-    await run(61)
+    await run(3 * 60)
     expect(resend.mails).toHaveLength(2)
     expect(new Set(resend.mails.map(m => m.key)).size).toBe(2)
   })
@@ -318,7 +318,7 @@ describe('engine notices', () => {
     await run(10)
     expect(engines.claude.failingSince).toBeNull()
     fails.claude = 'login'
-    await run(80)
+    await run(3 * 60)
     expect(resend.mails).toHaveLength(2)
   })
 
@@ -335,7 +335,8 @@ describe('engine notices', () => {
     expect(resend.mails).toHaveLength(1)
   })
 
-  test('a call that a stop cut off is tried again in the first minute, and gets no notice', async () => {
+  test.each([['an hour', HOUR], ['5 seconds', 5_000]])(
+    'a call that a stop cut off %s ago is tried again within a minute, and gets no notice', async (_, ago) => {
     const config = {
       claude: { dial: 50, middle: 45, dailyCalls: 400, slowAfterCalls: 250, timeoutSeconds: 20 },
       gemini: { dial: 0, middle: 60, dailyCalls: 400, slowAfterCalls: 250, timeoutSeconds: 45 },
@@ -350,18 +351,22 @@ describe('engine notices', () => {
       },
     }
     store.setValue('call:claude', JSON.stringify(
-      { engine: 'claude', at: NOW - HOUR, ms: 0, error: 'other', posts: 1, tokensIn: 0, tokensOut: 0, test: false }))
+      { engine: 'claude', at: NOW - ago, ms: 0, error: 'other', posts: 1, tokensIn: 0, tokensOut: 0, test: false }))
     const workers = new Workers({
       store, clock: systemClock, config, engines: [claude], onCapReached: () => {},
       memory: { store, now: () => Date.now(), queueEmail: () => {}, onCap: () => {} },
     })
     workers.start()
-    expect(workers.status('claude').failingSince).toBe(NOW - HOUR)
+    expect(workers.status('claude').failingSince).toBe(NOW - ago)
     health = new Health({
       reader: { status: () => sources }, workers, resend: resend.asResend(), store, settings: SETTINGS,
       clock: systemClock, ping: async () => {},
     })
     await health.minute()
+    if (ago < MINUTE) {                                      // the log has a call from within the last minute
+      await pass(MINUTE)
+      await health.minute()
+    }
     await workers.stop()
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('בדיקת מערכת: אין אירוע ביטחוני')
@@ -461,19 +466,6 @@ describe('notice', () => {
     expect(resend.mails).toHaveLength(1)
   })
 
-  test('nothing is sent before the stored notices can be read', async () => {
-    await health.notice('send-failed', 'text')
-    make()
-    const read = vi.spyOn(store, 'getValue').mockImplementation(() => { throw new Error('locked') })
-    await health.notice('send-failed', 'text')
-    health.recovered('claude')
-    await run(2)
-    expect(resend.mails).toHaveLength(1)
-    read.mockRestore()
-    await run(2)
-    expect(resend.mails).toHaveLength(1)
-  })
-
   test.each(['not json', 'null', '7', '{"email-cap":null,"claude-cap":{"since":"x"}}'])(
     'a stored value of %s counts as no notices', async value => {
       store.setValue('health:notices', value)
@@ -490,7 +482,8 @@ describe('notice', () => {
     await expect(health.minute()).resolves.toBeUndefined()
     await expect(health.notice('send-failed', 'x')).resolves.toBeUndefined()
     expect(() => health.recovered('send-failed')).not.toThrow()
-    expect(pings).toHaveLength(1)
+    expect(resend.mails).toHaveLength(1)                     // from memory
+    expect(pings).toEqual([])
   })
 })
 
@@ -542,6 +535,155 @@ describe('the Resend check', () => {
     await run(2)
     expect(resend.checks).toBe(0)
     expect(health.answer().healthy).toBe(true)
+  })
+})
+
+describe('restarts', () => {
+  // 400 starts within an hour, each with its first minute().
+  async function restart(): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+      make()
+      read()
+      await health.minute()
+      await pass(8_000)
+    }
+  }
+
+  test('with a working engine, tests come from the call log alone', async () => {
+    await restart()
+    expect(testsOf('claude').length).toBeLessThanOrEqual(6)
+    expect(testsOf('gemini').length).toBeLessThanOrEqual(6)
+  })
+
+  test('with a failing one, they keep the usual pace', async () => {
+    fails = { claude: 'busy', gemini: 'busy' }
+    await restart()
+    expect(testsOf('claude').length).toBeLessThanOrEqual(16)
+    expect(testsOf('gemini').length).toBeLessThanOrEqual(6)
+  })
+
+  test('the first minute tests an engine with no call in the last 10 minutes', async () => {
+    call('claude')
+    await pass(9 * MINUTE)
+    call('gemini')
+    await pass(2 * MINUTE)
+    make()
+    await run(1)
+    expect(tests.map(t => t.engine)).toEqual(['claude'])
+  })
+})
+
+describe('blips and changes of the Resend check', () => {
+  test.each([null, 429, 503])('no clear answer (%s) counts after 10 minutes', async status => {
+    resend.domain = new ResendError(status, 'x')
+    await run(10)
+    expect(resend.checks).toBe(10)
+    expect(health.answer().healthy).toBe(true)
+    expect(resend.mails).toEqual([])
+    await run(1)
+    expect(health.answer().reasons).toEqual(['the mail service refused the last check'])
+    expect(subjects()).toEqual(['Alert: Resend failed its check'])
+    await run(30)
+    expect(resend.checks).toBe(11)                           // hourly from here
+  })
+
+  test('a blip that passes is forgotten', async () => {
+    resend.domain = new ResendError(500, 'x')
+    await run(9)
+    resend.domain = 'verified'
+    await run(1)
+    resend.domain = new ResendError(500, 'x')
+    vi.setSystemTime(Date.now() + DAY)
+    await run(9)
+    expect(resend.mails).toEqual([])
+  })
+
+  test.each([401, 403, 404])('HTTP %s counts at once', async status => {
+    resend.domain = new ResendError(status, 'x')
+    await run(1)
+    expect(resend.mails).toHaveLength(1)
+  })
+
+  test('another kind of problem is another notice, without the wait', async () => {
+    resend.domain = 'pending'
+    await run(1)
+    resend.domain = 'verified'
+    resend.owner = { id: 'c1', unsubscribed: true }
+    await run(60)
+    expect(resend.mails.map(m => m.text.split(' ').slice(0, 3).join(' ')))
+      .toEqual(['The sending domain', 'Your address is'])
+    resend.owner = null
+    await run(60)
+    expect(resend.mails).toHaveLength(3)
+  })
+})
+
+describe('flapping', () => {
+  test('one notice per key in 3 hours, and what is still wrong then is sent then', async () => {
+    failSource('site')
+    await run(61)                                            // told at minute 60
+    make()                                                   // the time of it is stored
+    mend('site')
+    await run(1)
+    failSource('site')                                       // at minute 62
+    await run(178)                                           // up to minute 239
+    expect(resend.mails).toHaveLength(1)
+    await run(1)
+    expect(resend.mails).toHaveLength(2)
+  })
+
+  test('send-failed and the caps are not held back', async () => {
+    for (const key of ['send-failed', 'claude-cap', 'gemini-cap', 'email-cap'] as const) {
+      await health.notice(key, 'x')
+      health.recovered(key)
+      await health.notice(key, 'x')
+    }
+    expect(resend.mails).toHaveLength(8)
+  })
+})
+
+describe('the database', () => {
+  const broken = () => { throw new Error('disk full') }
+  const NOT_WORKING = 'the database is not working'
+
+  test.each([['reads', 'getValue'], ['only writes', 'setValue']] as const)(
+    '%s fail: unhealthy, one notice after 10 minutes, and healthy when it works again', async (_, method) => {
+      await run(1)
+      const failing = vi.spyOn(store, method).mockImplementation(broken)
+      await run(10)
+      expect(health.answer().reasons).toContain(NOT_WORKING)
+      expect(resend.mails).toEqual([])
+      await run(20)
+      expect(subjects()).toEqual(['Alert: the database is not working'])
+      failing.mockRestore()
+      await run(1)
+      expect(health.answer().healthy).toBe(true)
+    })
+
+  test('other notices go out from memory when it cannot be read', async () => {
+    vi.spyOn(store, 'getValue').mockImplementation(broken)
+    make()
+    failSource('site')
+    await run(61)
+    expect(subjects()).toEqual(['Alert: the database is not working', 'Alert: source site is failing'])
+  })
+
+  test('a notice sent from memory is not sent again once it can be read', async () => {
+    const failing = vi.spyOn(store, 'getValue').mockImplementation(broken)
+    make()
+    await health.notice('telegram', 'x')
+    failing.mockRestore()
+    await run(1)
+    expect(resend.tries).toHaveLength(1)
+  })
+
+  test('answer() does not ask it', async () => {
+    const reads = vi.spyOn(store, 'getValue').mockImplementation(broken)
+    make()
+    reads.mockClear()
+    health.answer()
+    health.answer()
+    expect(reads).not.toHaveBeenCalled()
   })
 })
 
