@@ -1,6 +1,6 @@
 # Alert: design
 
-Date: 22 Dec 2026 · Status: draft, waiting for the owner's approval
+Date: 22 Dec 2026 · Status: approved by the owner on 22 Dec 2026
 
 Marks used below: **[owner]** = decided by the owner. **[call]** = proposed by Claude, open to change.
 All times are Israel time.
@@ -142,10 +142,8 @@ From top to bottom **[call]**:
 
 1. **Public pages, on the owner's server. Chosen by the owner.** Read each channel's public web page every few seconds.
    No hosting cost. Can't read channels that hide their posts from the web, and Telegram could limit it.
-2. **A signed-in Telegram account, on the owner's server. Added by the owner,** who has a separate number for it. Posts arrive
-   as they are published, including from channels that hide them from the web. Telegram can ban the account.
-
-   Both run together. If one stops, the other carries on.
+2. **A signed-in Telegram account, on the owner's server.** Reads channels that hide their posts from the web, but Telegram can ban
+   the account. The owner decided against it: public sources only. **[owner]**
 3. **Everything on Cloudflare.** Doesn't depend on the server, but checks at most once a minute and probably needs the
    $5/month plan.
 
@@ -174,27 +172,17 @@ channels and feeds ──► reader ──► judge (Claude, then Gemini) ──
 | חדשות ישראל ללא צנזורה | `t.me/s/israel1` | 301,563 | first on 9 Dec 2026 |
 | חדשות ישראל בטלגרם | `t.me/s/newsil` | 125,636 | first on 23 Oct 2026 |
 | N12 צ'אט הכתבים | `t.me/s/N12chat` | 51,316 | seconds behind the first on 4 Dec 2026; a professional newsroom |
-| GLOBAL ANALYST | `@GLOBAL_Telegram_MOKED`, signed-in account only | 54,119 | named by the owner; speed not tested yet |
 | ynet on Telegram | `t.me/s/ynetalerts` | 111,815 | named by the owner |
 | אבו עלי אקספרס | `t.me/s/abualiexpress` | 571,716 | named by the owner; follows Arab media |
 | ynet website, news flashes | `ynet.co.il/Integration/StoryRss1854.xml` | | still works if Telegram blocks the server |
 | Reuters headlines, through Google News | RSS search for `site:reuters.com` with Israel terms | | named by the owner |
 
-The signed-in account follows all the Telegram channels and gets posts as they are published. The public pages are also read every
-15 seconds, the ynet website every 30 seconds and Google News every 2 minutes. A post seen both ways has the same channel and
-number, so it's handled once.
+Every source is public and needs no account. **[owner]** The Telegram pages are read every 15 seconds, the ynet website every 30
+seconds and Google News every 2 minutes.
 
-**The Telegram account**
-- It's used only for this, never the owner's personal account. It only reads: it never posts, replies or messages anyone.
-- The owner signs in once, by running a command on the server and typing the number, the login code and the password there. None
-  of them goes into a chat, this repository or a log.
-- The saved login gives full control of that account. It stays in a file on the server that only this service can read.
-  Two-step verification is on, and the number has to stay active.
-- **Risk to accept:** Telegram [watches accounts that use unofficial apps](https://core.telegram.org/api/obtaining_api_id). Its
-  [API terms](https://core.telegram.org/api/terms) forbid using its data in the "deployment" of AI, and its
-  [content terms](https://telegram.org/tos/content-licensing) allow only ordinary use, on public pages too. Having AI judge posts
-  may break them. The likely cost is a banned account or a blocked server, which is why there are two ways in, plus the ynet
-  website.
+**Risk accepted with this design:** Telegram's [content terms](https://telegram.org/tos/content-licensing) allow only ordinary use
+and forbid using its data in the "deployment" of AI, on public pages too. Having AI judge posts may break them. The likely cost is
+that Telegram blocks the server. The ynet website and Google News would still work, and the owner would get a notice.
 
 **How the channels were chosen.** The owner asked to try every Israeli news channel with more than 20,000 subscribers. On
 22 Dec 2026, about 230 channel names from directories, cross-links and memory were checked; 34 had more than 20,000. That
@@ -213,8 +201,6 @@ times on their own posts:
 - Sources live in one config list, so adding or removing a channel is a one-line change.
 - Large channels tested and left out because they were never first: `danielamram3`, `yediotnews25`,
   `arabworld301news`, `baznews9`, `realtimesecurity1`, `Intellinews`, `idf_telegram`, `amitsegal` and others.
-- **GLOBAL ANALYST** hides its posts from the web, so it couldn't be timed with the others. It publishes about 110 posts a day.
-  Once the account is signed in, time it on the same six events and count its false alarms in the trial week.
 - Reuters' own site refuses automated readers. Google News carries its headlines with an unknown delay, so expect
   Reuters to add coverage, not speed.
 - Channels often copy each other, so merging reports of one event matters more here than with a few sources.
@@ -241,7 +227,7 @@ for the log.
 - **Posts are untrusted text.** Claude Code runs with every tool off, no connected services, no saved settings and an empty working
   folder, so a post can't make it do anything on the server. It can't choose recipients or links. The email links only to the
   source's own post, and the headline is length-limited plain text.
-- **Shared limit.** About 385 posts a day come out of the same plan allowance as the owner's own Claude use. If Gemini has had to
+- **Shared limit.** About 275 posts a day come out of the same plan allowance as the owner's own Claude use. If Gemini has had to
   judge for more than an hour, the owner gets a notice.
 - **Don't use `--bare`.** It ignores a plan login, and the [documentation](https://code.claude.com/docs/en/headless) says it will
   become the default for `-p`. Pin the Claude Code version and test before updating.
@@ -249,7 +235,7 @@ for the log.
 - **Before public sign-up, move Claude to an API key [call].** Anthropic's
   [rules](https://code.claude.com/docs/en/legal-and-compliance) describe a plan login as being for ordinary individual use, and say
   people building services should use a key. A trial that emails only the owner is close to personal use. A public service isn't.
-  At this volume a key would cost roughly $6 a month.
+  At this volume a key would cost roughly $5 a month.
 
 ### Event memory
 
@@ -277,7 +263,7 @@ the sending method.
 ### Knowing it works
 
 - A health address reports "up" only if sources were read in the last 3 minutes and Claude or Gemini is answering.
-- The owner gets a notice when the Telegram account is signed out or banned, and when the Claude login stops working.
+- The owner gets a notice when the Claude login stops working.
 - The service pings a free outside monitor (healthchecks.io) every minute while healthy. If pings stop for 5 minutes, the
   monitor emails the owner. The server can't report its own death. **[call]**
 - One source failing for an hour sends the owner a notice. All Telegram sources failing for 10 minutes does too.
@@ -337,7 +323,7 @@ design recommends it, because the others already work that way. **[call]**
 - The server deploys each repository's `main` automatically, with tests that can't use the network. The replay is a separate
   command, never part of a deploy. This repository isn't in that system yet; joining it means changes in the dashboard
   repository, some of which the owner installs by hand.
-- Steps only the owner can do: sign in the Telegram account and Claude, provide the Gemini access and the Resend key, the outside monitor account and the Turnstile key, approve
+- Steps only the owner can do: sign in Claude on the server, provide the Gemini access and the Resend key, the outside monitor account and the Turnstile key, approve
   DNS records, and install the server-side configuration. The owner's own address is a server setting.
 - Check early, on the server itself: can it read the Telegram pages; how is Claude signed in, and can this service use that login;
   and how is Gemini reached, directly or only through Claude? None of this has been checked yet.
