@@ -264,7 +264,8 @@ answer, even when it arrives later, and a report command lists for each alert wh
 - It lists only posts that might matter, so a quiet batch gets an almost empty answer.
 - While an event is open, at most one call a minute per engine. After 250 calls in a day, one every 5 minutes, so the last 150 last
   for 12 hours. Posts with a phrase from the strict list skip that wait.
-- At the cap an engine stops until midnight, and the owner gets one notice.
+- At the cap an engine stops until midnight, and the owner gets one notice. Calls refused because of the sign-in or a limit use nothing and
+  don't count.
 - Each Claude call also has a hard stop at the equivalent of $0.02. A normal call is about $0.0007 at list prices. Nothing is charged:
   it comes out of the plan's allowance.
 
@@ -348,8 +349,8 @@ raised alert level, not about attackers, so that evening isn't in the table.
 - After an all-clear email, a report that an engine calls new is a new event at once. A report it takes for the old event stays silent for
   15 minutes and is a new event after that. In Tekoa a channel repeated the shooting three minutes after the all-clear; in the Golan the
   helicopter opened fire 16 minutes after "חזלש".
-- An event whose area nobody knows takes the first area a report gives it. Until then it holds back reports from elsewhere for 10 minutes,
-  not an hour.
+- An event whose area nobody knows takes the first area a report gives it, and the report that sends the first email has the last word.
+  Until its area is known, it holds back reports from elsewhere for 10 minutes, not an hour.
 
 ### Event memory
 

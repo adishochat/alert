@@ -697,7 +697,7 @@ test('open events are read at the moment of the call', …)    // Gemini, asked 
 test('waits a minute between calls while an event is open', …)      // a waiting event doesn't count
 test('waits 5 minutes after 250 calls in a day', …)
 test('a post with an alarm phrase skips both waits', …)
-test('stops at 400 calls until midnight in Israel, and says so once', …)     // failed and test calls count too
+test('stops at 400 calls until midnight in Israel, and says so once', …)     // failed and test calls count too, except those refused for the sign-in or a limit
 test('a restart keeps the day\'s count', …)
 test('a failed batch is tried once more, then marked failed', …)
 test('posts over an hour old leave the queue unasked', …)
