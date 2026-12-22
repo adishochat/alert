@@ -563,6 +563,28 @@ test.each(['claude', 'gemini'])('"cleared" does not silence a sure "new" somewhe
   expect(emails.slice(1)).toMatchObject([{ eventId: 2, kind: 'first', post: p, by: ['gemini'] }])
 })
 
+// The all-clear goes out with Claude's answer when Gemini can't be reached, and from settleClears when it's only slow.
+test.each(['at once', 'after 20 s'])('an all-clear sent %s does not silence a sure "new" somewhere else about the same post', when => {
+  emailedEvent('west_bank')
+  wait(300)
+  const p = post('b')
+  if (when === 'at once') unavailable.add('gemini')
+  say('claude', officialClear(p, { event: 'e1', area: 'west_bank' }))
+  clock += 20_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first', 'cleared'])
+  unavailable.clear()
+  wait(1)
+  expect(say('gemini', hit(p, 'new', 95, { area: 'north' }))).toEqual(['email'])
+  expect(emails[2]).toMatchObject({ eventId: 2, kind: 'first', post: p, by: ['gemini'] })
+})
+
+test('an all-clear is not contradicted about the same post while its event is recent', () => {
+  const p = clearedEvent()
+  expect(say('gemini', hit(p, 'new', 95))).toEqual(['none'])
+  expect(emails).toHaveLength(2)
+})
+
 test.each<Kind>(['same', 'bigger'])('a sure "%s" in another area leaves the event the other engine chose', kind => {
   emailedEvent('west_bank')
   wait(20)
@@ -707,13 +729,57 @@ test.each(['claude', 'gemini'])('an emailed event does not swallow one that this
   expect(emails.map(e => [e.post.id, e.by])).toEqual(first === 'claude' ? [[q.id, ['claude']], [p.id, ['gemini']]] : [[p.id, ['gemini']], [q.id, ['claude']]])
 })
 
+test('an event nobody was told about joins the emailed one in the area this answer gives', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 35, { area: 'north' }))
+  wait(11)
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'center' }))).toEqual(['email'])
+  expect(say('claude', hit(post('c'), 'new', 90, { area: 'north' }))).toEqual(['email'])
+  expect(say('gemini', hit(p, 'new', 95, { area: 'center' }))).toEqual(['waits_for_official'])
+  expect(row('gemini', p).eventId).toBe(2)
+  expect(emails).toHaveLength(2)
+})
+
+test('an event takes the area of the report that sent its first email', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 35, { area: 'north' }))
+  expect(say('gemini', hit(p, 'new', 95, { area: 'center' }))).toEqual(['email'])
+  expect(open()).toMatchObject([{ id: 1, area: 'center' }])
+  wait(5)
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'center' }))).toEqual(['waits_for_official'])
+  expect(emails).toHaveLength(1)
+  // The weak report's area was wrong, so it hides nothing there.
+  expect(say('claude', hit(post('c'), 'new', 90, { area: 'north' }))).toEqual(['email'])
+})
+
+test('an event keeps its area when the report that sends its first email has none', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 35, { area: 'north' }))
+  expect(say('gemini', hit(p, 'new', 95, { area: 'unknown' }))).toEqual(['email'])
+  expect(open()).toMatchObject([{ area: 'north' }])
+  // For later reports, too, it's still in the north.
+  wait(20)
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'north' }))).toEqual(['waits_for_official'])
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'center' }))).toEqual(['email'])
+})
+
+test('an event keeps its area when its first email is held', () => {
+  for (const area of ['west_bank', 'gaza_border', 'east'] as const) emailedEvent(area)
+  for (const area of ['west_bank', 'east'] as const) say('claude', hit(post('b'), 'bigger', 90, { area, official: true }))
+  expect(emails).toHaveLength(5)
+  const p = post('b')
+  say('claude', hit(p, 'new', 35, { area: 'north' }))
+  expect(say('gemini', hit(p, 'new', 95, { area: 'center' }))).toEqual(['capped'])
+  expect(open().at(-1)).toMatchObject({ firstEmailAt: null, area: 'north' })
+})
+
 // On purpose: the words alert may be about something else, and a second email is better than losing an attack that an
 // engine placed in an event of its own.
-test('an emailed event of unknown area does not swallow one nobody was told about', () => {
+test.each<Area>(['north', 'unknown'])('an emailed event of unknown area does not swallow one nobody was told about (%s)', area => {
   const p = post('a')
-  say('claude', hit(p, 'new', 40, { area: 'north' }))
+  say('claude', hit(p, 'new', 40, { area }))
   expect(say('words', hit(post('b'), 'new', 100, { area: 'unknown' }))).toEqual(['email'])
-  expect(say('gemini', hit(p, 'new', 90, { area: 'north' }))).toEqual(['email'])
+  expect(say('gemini', hit(p, 'new', 90, { area }))).toEqual(['email'])
   expect(emails).toMatchObject([{ eventId: 2, kind: 'first', by: ['words'] }, { eventId: 1, kind: 'first', by: ['gemini'] }])
 })
 
@@ -1222,8 +1288,12 @@ interface Logged { row: AnswerRow; at: number }         // at: the post's time
 
 const sameArea = (a: Area, b: Area) => a === b || a === 'unknown' || b === 'unknown'
 const samePost = (a: AnswerRow, b: AnswerRow) => a.source === b.source && a.postId === b.postId
-// The area an event has without what was said about this one post.
-const areaOf = (event: Logged[]): Area => event.find(x => x.row.area !== 'unknown')?.row.area ?? 'unknown'
+// The area of the report that sent the first email, or else the first known one. Without what was said about one post, when
+// that is left out of the event.
+function areaOf(event: Logged[]): Area {
+  const sender = event.find(x => x.row.outcome === 'email')?.row.area ?? 'unknown'
+  return sender !== 'unknown' ? sender : event.find(x => x.row.area !== 'unknown')?.row.area ?? 'unknown'
+}
 
 // Whether a sure, fresh report was kept silent although nobody was told about its attack.
 function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>): boolean {
@@ -1231,7 +1301,8 @@ function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>
   const sure = by === 'words' || (row.when === 'now' && row.sure >= BARS[by])
   if (!sure || kind === null || kind === 'cleared' || clock - at >= 30 * MINUTE || outcome === 'capped') return false
   const event = before.filter(x => x.row.eventId === row.eventId)
-  if (outcome === 'email' || event.some(x => samePost(x.row, row) && x.row.outcome === 'email')) return false
+  const alerted = (x: AnswerRow) => x.outcome === 'email' && x.kind !== 'cleared'
+  if (alerted(row) || event.some(x => samePost(x.row, row) && alerted(x.row))) return false
   const toldAt = told.get(row.eventId ?? -1)
   if (toldAt === undefined) return true
   const others = event.filter(x => !samePost(x.row, row))
@@ -1244,11 +1315,11 @@ function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>
 }
 
 // Whether another event in the same known area already got its first email, about a post less than an hour away. After an
-// all-clear that is right, and also when this answer places the attack somewhere else.
+// all-clear that is right.
 function repeats(r: EmailRequest, hit: Hit, before: Logged[]): boolean {
   const events = s.openEvents(clock)
-  const { area } = events.find(e => e.id === r.eventId)!
-  return area !== 'unknown' && sameArea(area, hit.area) && emails.some(earlier => {
+  const area = hit.area !== 'unknown' ? hit.area : events.find(e => e.id === r.eventId)!.area
+  return area !== 'unknown' && emails.some(earlier => {
     const event = events.find(e => e.id === earlier.eventId)
     if (earlier.kind !== 'first' || !event || (event.secondKind === 'cleared' && r.post.at > event.clearedAt!)) return false
     const others = before.filter(x => x.row.eventId === event.id && !(x.row.source === r.post.source && x.row.postId === r.post.id))

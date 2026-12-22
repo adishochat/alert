@@ -95,9 +95,9 @@ function eventFor(r: Reading, i: number, hit: Hit, strong: boolean): { event: Ev
   const known = knownEvent(r, i, hit, strong, open)
   if (hit.kind === 'cleared') return { event: known ?? null, kind: 'cleared' }
   if (!known) return eventNearNew(r, open, hit)
-  // Nobody was told about this event, but its attack may have gone out under another one: its area was unknown until now,
-  // or its 10 minutes were over. Then it must not send a first email of its own.
-  const area = areaWith(known, hit)
+  // Nobody was told about this event, but its attack may have gone out under another one: its area was unknown or wrong
+  // until now, or its 10 minutes were over. Then it must not send a first email of its own.
+  const area = hit.area === 'unknown' ? known.area : hit.area
   const told = known.firstEmailAt === null && area !== 'unknown' && emailedNear(r, open.filter(event => event.area === area), hit)
   if (told) return { event: told, kind: 'bigger' }
   return { event: known, kind: hit.kind === 'new' ? 'same' : hit.kind }
@@ -117,10 +117,12 @@ function knownEvent(r: Reading, i: number, hit: Hit, strong: boolean, open: Even
 }
 
 // Whether a sure report leaves the event the other engine chose for its post: neither engine can overrule the other, so
-// one that sees another attack must still be able to send. Not if this very post already sent an email.
+// one that sees another attack must still be able to send. Not if this very post already sent an alert; an all-clear isn't one.
 function leaves(r: Reading, own: EventRow, hit: Hit): boolean {
   if (own.firstEmailAt === null || hit.kind === 'cleared') return false
-  if (r.d.store.reports(own.id).some(({ row, post }) => row.outcome === 'email' && samePost(post, hit.post))) return false
+  const sent = r.d.store.reports(own.id).some(({ row, post }) =>
+    row.outcome === 'email' && row.kind !== 'cleared' && samePost(post, hit.post))
+  if (sent) return false
   return hit.kind === 'new' ? !takesIn(r, own, hit) : !fits(withoutPost(r, own, hit.post).area, hit.area)
 }
 
@@ -191,7 +193,9 @@ function takesIn(r: Reading, event: EventRow, hit: Hit): boolean {
 // event look recent and can even have given it its area.
 function withoutPost(r: Reading, event: EventRow, post: Post): { area: Area; posts: Post[] } {
   const others = r.d.store.reports(event.id).filter(other => !samePost(other.post, post))
-  const area = others.find(({ row }) => row.area !== 'unknown')?.row.area ?? 'unknown'
+  // The same area as the stored one: from the report that sent the first email, or else the first that knew it.
+  const sender = others.find(({ row }) => row.outcome === 'email')
+  const area = [sender, ...others].find(other => other && other.row.area !== 'unknown')?.row.area ?? 'unknown'
   return { area, posts: others.map(other => other.post) }
 }
 
@@ -207,7 +211,10 @@ function beforeFirstEmail(r: Reading, hit: Hit, event: EventRow | null, strong: 
   const eventId = relate(r, event, hit, { waiting: false })
   if (old) return { eventId, outcome: 'too_old' }
   const by = inOrder(partner ? [partner.by, r.by] : [r.by])
-  return { eventId, outcome: send(r, { eventId, kind: 'first', title: hit.title, post: hit.post, firstEmailAt: null, by }) }
+  const outcome = send(r, { eventId, kind: 'first', title: hit.title, post: hit.post, firstEmailAt: null, by })
+  // People were told about this area. An earlier weak report may have given the event a wrong one.
+  if (outcome === 'email' && hit.area !== 'unknown') r.d.store.updateEvent(eventId, { area: hit.area })
+  return { eventId, outcome }
 }
 
 function otherChannelsReport(r: Reading, event: EventRow, hit: Hit): AnswerRow | undefined {
