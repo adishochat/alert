@@ -88,10 +88,13 @@ Everything below is **[call]** unless marked. Emails and the sign-up page are in
 
 מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.
 ──────────
+זוהה על ידי: Claude
 המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.
 [הסרה מהרשימה]
 ```
 
+- **"זוהה על ידי" names the engine that raised the alert [owner]:** Claude, Gemini, or both if both had answered by then. If neither
+  was available it says "מילות מפתח".
 - The second email has the same layout. Its label says "עדכון, אושר ממקור נוסף" or "הוסר החשש", it names the time of the first email,
   and it ends with "לא יישלחו מיילים נוספים על האירוע הזה."
 - The confirmation email holds one sentence, one button, and a note that the link works for 48 hours and can be ignored.
@@ -210,62 +213,87 @@ times on their own posts:
 
 ### Judge
 
-New posts go to the judge with the rule above, the last hour of posts from all sources, and the open events. Posts that arrive
-together are judged together, one batch at a time. For each post the judge returns fixed fields only: new event, same event, bigger,
-cleared or ignore; which event; a short Hebrew headline; whether an official source said it; and a reason for the log.
+**A free word check comes first [call].** A post goes to the engines only if it has at least one word from a broad security list
+(shooting, infiltration, armed, border, forces, suspicion, wounded and so on). Over nine days on five of the channels that was 47 of
+116 posts a day. Claude also read the 626 posts the check skipped, and none was an event the rule covers.
 
-**Two engines, nothing paid. [owner]** Both judge every batch at the same time:
-- **Claude,** the one already on the server, through Claude Code (`claude -p`), using the small model (Haiku).
-- **Gemini,** through the owner's own Gemini MCP server. The service calls it directly, so it still works when Claude is down.
+**Two engines, nothing paid, equal weight at the start. [owner]** Both read every post that passes:
 
-**How they decide together [call]:**
+| | Claude | Gemini |
+|---|---|---|
+| How it's reached | The one already on the server, through Claude Code (`claude -p`) | The owner's own Gemini MCP server, called directly by the service |
+| Model **[call]** | Haiku 5.5, pinned by its full name | Gemini 3.5 Flash-Lite |
+| Effort **[call]** | `low`, the lowest there is; its thinking can't be turned off | `minimal`, this model's default. The MCP has no setting for it |
+| Expected use | about 110 calls a day, about 3,000 tokens in and 600 out each | the same |
+| Daily cap **[call]** | 400 calls | 400 calls, or 80% of Google's free daily limit if that's lower |
 
-| What happens | Result |
-|---|---|
-| Both would send the same kind of email, or neither would send one | Done. Claude's headline is used |
-| They disagree | Claude looks once more, with Gemini's answer and reason in front of it, and decides. If it can't within 10 seconds, the email goes out |
-| Claude would send, and Gemini hasn't answered 5 seconds later | Send. Speed comes first |
-| Claude wouldn't send | Wait for Gemini, up to 20 seconds in all, because it may have caught something |
-| Only one engine answers | It decides alone |
-| Neither answers | A short, strict list of Hebrew phrases such as "חדירת מחבלים" decides. An outage must not mean silence |
+**How they work together [call]:**
+- Each engine has its own queue and doesn't wait for the other. For each post that might matter it returns: new event, same event,
+  bigger or cleared; which event; how sure it is, 0 to 100; a short Hebrew headline; and whether an official source said it.
+- **Either engine can send an alert on its own**, as soon as it's sure enough. Neither can overrule the other. The first one to be
+  sure sends the email, and event memory keeps it to one.
+- **Each engine has a dial from 0 to 100, and both start at 50. [owner]** Up means it sends on weaker reports, down means it must be
+  surer, and 0 turns it off. The middle of each dial is set by the replay, because the two score differently: Claude's scores spread
+  out, while Gemini mostly answers about 90 or nothing. Starting middles: 45 for Claude, 60 for Gemini. Gemini's dial will therefore
+  work in coarser steps.
+- The dials are two numbers in a settings file in this repository. Changing one takes effect with the next deploy.
+- **"Cleared" needs both engines,** if both are on and answering within 20 seconds. A wrong all-clear is worse than a late one.
+- If one engine is down or at its cap, the other carries on alone. If both are, a short, strict list of Hebrew phrases such as
+  "חדירת מחבלים" decides. An outage must not mean silence.
+- An engine that calls something new, when the other opened an event while it was reading, is treated as talking about that event.
 
-Claude has the last word because it did better in the first test. The replay scores Claude alone, Gemini alone and the two together, and
-the rule changes if the numbers say so.
+Averaging the two scores was rejected. In the test Gemini missed the 9 Dec border report once while Claude caught it, and an average
+would have lost that alert. The cost is that each engine's mistakes get through. That's what the engine's name in the email and the
+dials are for.
 
-- **Measured on 22 Dec 2026,** in a cloud workspace and not on the server, on 14 of the real posts below. The instructions had
-  examples from the same events, so only the replay proves them.
+**Knowing which engine to turn [owner]:** every alert email names the engine that raised it. The log also keeps the other engine's
+answer, even when it arrives later, and a report command lists for each alert who raised it, both scores, and how it ended.
 
-  | | Right | Time per batch | Failed calls |
-  |---|---|---|---|
-  | Claude, small model, each post judged twice | 28 of 28 | 3 to 6 s | 0 of 6 |
-  | Gemini 3.5 Flash-Lite | 9 of 10 | 8 to 13 s | 1 of 4, busy |
-  | Gemini 3.8 and 3.6 Flash | no answers | | 4 of 4, busy or over 60 s |
+**Keeping use low [owner]:**
+- Posts that arrive together share one call, up to 20 posts, each cut to 300 characters.
+- For background an engine gets only the open events and up to 10 related posts from the last hour, cut to 200 characters.
+- It lists only posts that might matter, so a quiet batch gets an almost empty answer.
+- While an event is open, at most one call a minute per engine. After 250 calls in a day, one every 5 minutes, so the last 150 last
+  for 12 hours. Posts with a phrase from the strict list skip that wait.
+- At the cap an engine stops until midnight, and the owner gets one notice.
+- Each Claude call also has a hard stop at the equivalent of $0.02. A normal call is about $0.0006 at list prices. Nothing is charged:
+  it comes out of the plan's allowance.
 
-  Gemini's one mistake was sending the 16 Dec Yitzhar post that says only "attack". So Gemini starts with Flash-Lite, and the model is a
-  setting.
+**Measured on 22 Dec 2026,** in a cloud workspace and not on the server. The wording changed between runs and was written with these
+events in mind, so only the replay proves it.
+
+| | Claude, low effort | Gemini 3.5 Flash-Lite |
+|---|---|---|
+| The six must-send events below | All six, in one run of the final wording. The 9 Dec border report scores lowest, 35 to 55, 55 with the final wording, so it would have missed the bar in some earlier runs | Five of six, each tried once. The sixth, the 9 Dec border report, was caught twice and then missed with the final wording |
+| The three quiet events tested | No email, every time | Would have sent 16 Dec Yitzhar, both times |
+| Time per call | 2 to 6 s | 8 to 38 s, partly the workspace's own delay. Measure it from the server |
+| Failed calls | None | 2 of 11, Google busy |
+
+Medium effort was no more accurate than low for Claude, and used about a quarter more output. Gemini 3.8 and 3.6 Flash gave no
+answer in four calls: busy, or over 60 seconds.
+
+**Other rules:**
 - **Keeping Gemini free.** The models above cost nothing on Google's free tier, within a daily limit that only the owner can see in
   Google AI Studio. The owner checks that the key's project has no billing, because with billing every call is charged. On the free
   tier Google may use what it's sent, so it gets public posts only, never subscriber addresses.
 - **The Gemini MCP address contains its password.** It's a server setting, and it never appears in code, logs or error messages.
+- **Check every answer.** In the test Gemini once returned a broken value for one post. Drop that post's entry, log it, and keep the rest.
 - **Posts are untrusted text.** Claude Code runs with every tool off, no connected services, no saved settings and an empty working
   folder, so a post can't make it do anything on the server. Neither engine can choose recipients or links. The email links only to
   the source's own post, and the headline is length-limited plain text.
-- **Shared limit.** About 275 posts a day come out of the same plan allowance as the owner's own Claude use. If it runs out, Gemini
-  carries on alone.
 - **Don't use `--bare`.** It ignores a plan login, and the [documentation](https://code.claude.com/docs/en/headless) says it will
   become the default for `-p`. Pin the Claude Code version and test before updating.
-- **Each engine can be switched off in the settings.** Anyone who runs their own copy brings their own access.
 - **Risk:** Anthropic's [rules](https://code.claude.com/docs/en/legal-and-compliance) describe a plan login as being for ordinary
   individual use, and say people building services should use a paid key. The owner doesn't want anything paid. Once the public can
-  sign up, Anthropic could limit the owner's Claude account. The free way around it is to switch Claude off at that point and let
-  Gemini judge alone, if the replay shows it's good enough. The owner decides before sign-up opens.
+  sign up, Anthropic could limit the owner's Claude account. The free way around it is to turn Claude's dial to 0 at that point and
+  let Gemini judge alone, if the replay shows it's good enough. The owner decides before sign-up opens.
 
 ### Event memory
 
 - An event stays open until 12 hours after its last related post. Related posts don't trigger another email.
 - Two sources reporting the same thing within seconds must produce one email.
 - Safety cap: at most 5 alert emails an hour and 10 a day. Reaching the cap notifies the owner. **[call]**
-- Every decision is logged with its reason and timings, so a bad call can be explained later. Logs are kept for 90 days.
+- Every decision is logged with its engine, score and timings, so a bad call can be explained later. Logs are kept for 90 days.
 
 ### Mailer
 
@@ -325,10 +353,27 @@ Either answer is fine for the shooting in Ramla on 17 Dec 2026, first reported a
 | 21 Dec 2026, missiles at a US base in Kuwait | abroad |
 
 **Pass:** every "must send" goes out on the first usable report or the next related post, no "must not send" goes out, and the
-whole replay of 1 Nov to 22 Dec 2026 finds no more than 8 events, about one a week. The builder adds past examples of the
+whole replay of 1 Nov to 22 Dec 2026 finds no more than 8 events, about one a week. It reports Claude alone, Gemini alone and the two together,
+and sets the middle of each dial. The builder adds past examples of the
 unclear cases in the table (a lone stabbing or ramming, a shooting with no known motive, an army raid) before running it.
 
 **Then a trial week [call]:** real alerts, sent only to the owner. Public sign-up opens when the owner says so.
+
+## Open question for the owner
+
+**Should an attack that hurt nobody send an email?** Under the rule as written it does. Claude read nine days of posts, to 22 Dec 2026,
+from five of the channels, and alone would have sent about five emails, not the one a week this is meant to be:
+
+| Event | The report said |
+|---|---|
+| 15 Dec, shots at the security barrier near Qalqilya | no one hurt, the attacker fled |
+| 17 Dec, a gunman shooting at electric company workers in Hebron | nothing about injuries |
+| 17 Dec, Ramla shooting, suspected attack | medics on the way |
+| 20 Dec, drive-by shooting near Mitzpe Dani | no injuries reported |
+| 20 Dec, attackers burned a building near Givat Ronen | no one hurt, they fled |
+
+Recommendation: don't send when the report itself says nobody was hurt, unless attackers are inside a community or crossed a border.
+That leaves two of the five. Until the owner answers, the rule stays as it is.
 
 ## Build order
 
