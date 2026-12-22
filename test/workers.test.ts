@@ -433,6 +433,31 @@ describe('the cap', () => {
     expect(gemini.calls.length).toBeGreaterThan(3)
   })
 
+  test.each(['login', 'limit'] as const)('calls that failed with %s use nothing, so they do not count', async reason => {
+    logCalls('claude', 249)
+    claude.reply = failing(reason)
+    start()
+    for (let i = 0; i < 400; i++) await read(`ירי ${i}`)
+    expect(claude.calls).toHaveLength(400)                    // not slowed down either
+    expect(workers.status('claude')).toMatchObject({ capped: false, reason })
+    claude.reply = nothing
+    await read('ירי אחרי התיקון')
+    expect(claude.last.texts).toEqual(['ירי אחרי התיקון'])
+    expect(workers.status('claude')).toMatchObject({ capped: false, failingSince: null })
+    expect(capsTold).toEqual([])
+    // That was the 250th call that counts.
+    expect(workers.waitFor('claude', [])).toBe(5 * MINUTE)
+  })
+
+  test.each(['timeout', 'busy', 'bad_answer', 'other'] as const)('400 calls that failed with %s reach the cap', async error => {
+    logCalls('claude', 400, { error })
+    start()
+    await read(PHRASE)
+    expect(claude.calls).toEqual([])
+    expect(workers.status('claude').capped).toBe(true)
+    expect(capsTold).toEqual(['claude'])
+  })
+
   test('a restart keeps the day\'s count, and does not say it again', async () => {
     logCalls('claude', 399)
     claude.reply = nothing

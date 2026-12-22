@@ -100,9 +100,8 @@ export class Workers {
     const { store, config } = this.deps
     const lane = this.lanes[engine], { dailyCalls, slowAfterCalls } = config[engine]
     if (!this.isOn(engine)) return Infinity
-    const now = this.now(), day = israelDay(now)
-    const calls = store.callsSince(engine, day.start).length
-    if (calls >= dailyCalls) return day.end - now
+    const now = this.now(), calls = this.callsToday(engine)
+    if (calls >= dailyCalls) return israelDay(now).end - now
     if (lane.hurried || lane.lastCallAt === null || posts.some(post => hasAlarmPhrase(post.text))) return 0
     const eventOpen = store.openEvents(now).some(event => event.firstEmailAt !== null)
     const gap = 1000 * Math.max(eventOpen ? config.openEventGapSeconds : 0, calls >= slowAfterCalls ? config.slowGapSeconds : 0)
@@ -144,9 +143,15 @@ export class Workers {
     return this.lanes[engine].engine !== undefined && this.deps.config[engine].dial > 0
   }
 
+  // Calls refused for the sign-in or a limit used nothing. If they counted, an engine whose sign-in was repaired at noon
+  // would still stay off until midnight.
+  private callsToday(engine: EngineName): number {
+    return this.deps.store.callsSince(engine, israelDay(this.now()).start)
+      .filter(call => call.error !== 'login' && call.error !== 'limit').length
+  }
+
   private isCapped(engine: EngineName): boolean {
-    const { start } = israelDay(this.now())
-    return this.deps.store.callsSince(engine, start).length >= this.deps.config[engine].dailyCalls
+    return this.callsToday(engine) >= this.deps.config[engine].dailyCalls
   }
 
   private canAnswer(engine: EngineName): boolean {
@@ -237,7 +242,7 @@ export class Workers {
   private async askAbout(lane: Lane, posts: Post[], calling: AbortController, secondTry: boolean): Promise<void> {
     const failure = await this.ask(lane, posts, calling)
     if (failure === null || failure === STOPPED) return
-    // After these two, a second try would only use up the cap.
+    // After these two, a second try would only fail again.
     if (secondTry || failure === 'login' || failure === 'limit')
       return this.save(lane, () => this.deps.store.leaveQueue(lane.name, posts, 'failed'))
     lane.again = { keys: new Set(posts.map(keyOf)), from: this.now() + (failure === 'busy' ? BUSY_PAUSE_MS : 0) }
