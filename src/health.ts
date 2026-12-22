@@ -12,6 +12,9 @@ const NAMES = { claude: 'Claude', gemini: 'Gemini' }
 const DAY = 24 * HOUR
 const READ_WITHIN_MS = 3 * MINUTE
 const SOURCE_AFTER_MS = HOUR, TELEGRAM_AFTER_MS = 10 * MINUTE
+const SOURCE_RECOVERED_AFTER_MS = DAY
+// The reader counts a post it can't save as a failed source. It may wait this long before its next read.
+const AFTER_DATABASE_MS = 5 * MINUTE
 const ENGINE_AFTER = { claude: [10 * MINUTE, '10 minutes'], gemini: [6 * HOUR, '6 hours'] } as const
 // Timers don't ring to the millisecond. Without this, a test due every minute could run every second minute.
 const SLACK_MS = 5_000
@@ -58,6 +61,8 @@ export class Health {
   private sending = new Set<Notice>()
   private check: Check | undefined
   private databaseFailingSince: number | null = null
+  private outages: [number, number][] = []               // when sources couldn't be judged because of the database
+  private goodSince = new Map<NoticeKey, number>()       // since when a source hasn't been seen failing
   private atStart = true                                 // until the first engine tests
   private called = new Set<EngineName>()                 // engines with a call logged since the start
   private failing = new Map<string, { raw: number; at: number }>()
@@ -188,10 +193,15 @@ export class Health {
   private async watchSources(): Promise<void> {
     const sources = this.deps.reader.status()
     const now = this.now()
-    const failedFor = ({ id, failingSince }: SourceStatus) => now - this.since(`source:${id}`, failingSince!)
+    const suspended = now < (this.outages.at(-1)?.[1] ?? 0)
+    // The time of an outage doesn't count.
+    const failedFor = ({ id, failingSince }: SourceStatus) => {
+      const since = this.since(`source:${id}`, failingSince!)
+      return this.outages.reduce((long, [from, to]) => long - Math.max(0, Math.min(to, now) - Math.max(from, since)), now - since)
+    }
     const works = (source: SourceStatus) => source.failingSince === null && source.lastOkAt !== null
     const telegram = sources.filter(source => source.kind === 'telegram')
-    const allDown = telegram.length > 0
+    const allDown = !suspended && telegram.length > 0
       && telegram.every(source => source.failingSince !== null && failedFor(source) >= TELEGRAM_AFTER_MS)
     if (allDown) {
       this.telegramDown = true
@@ -207,11 +217,16 @@ export class Health {
       const key = `source:${source.id}` as const
       // Before its first read after a start, a source neither works nor fails.
       if (source.failingSince === null) {
-        if (works(source)) this.recovered(key)
+        if (!works(source)) continue
+        // One that comes and goes is one problem: it has recovered only after a whole day without a failure.
+        const good = Math.min(this.goodSince.get(key) ?? now, now)
+        this.goodSince.set(key, good)
+        if (now - good >= SOURCE_RECOVERED_AFTER_MS) this.recovered(key)
         continue
       }
+      this.goodSince.delete(key)
       const isTelegram = source.kind === 'telegram'
-      if (isTelegram && allDown) continue
+      if (suspended || (isTelegram && allDown)) continue
       const long = isTelegram ? Math.min(failedFor(source), now - this.telegramBackAt) : failedFor(source)
       if (long >= SOURCE_AFTER_MS)
         await this.notice(key, `The source ${source.id} has failed for an hour. Open its address from `
@@ -235,10 +250,17 @@ export class Health {
       this.deps.store.getValue('health:alive')
       this.deps.store.setValue('health:alive', String(now))
       this.databaseFailingSince = null
+      const outage = this.outages.at(-1)
+      // Also ends one that is still open, and one that a clock set back has left far ahead.
+      if (outage) outage[1] = Math.min(outage[1], now + AFTER_DATABASE_MS)
       this.recovered('database')
     } catch (error) {
       this.trouble('store failing', { error })
       this.databaseFailingSince = Math.min(this.databaseFailingSince ?? now, now)
+      const outage = this.outages.at(-1)
+      // It may have begun just after the last look.
+      if (outage && outage[1] >= now) outage[1] = Infinity
+      else this.outages = [...this.outages.slice(-50), [now - MINUTE, Infinity]]
       if (now - this.databaseFailingSince >= DATABASE_AFTER_MS)
         await this.raise('database', 'The database has not worked for 10 minutes, so alerts can be lost. The disk may be '
           + 'full: check it on the server, and the log.')
@@ -352,7 +374,8 @@ export class Health {
   // Something that comes and goes is told about once in a while. A changed Resend problem is something else.
   private heldBack(key: NoticeKey, { kind }: Notice): boolean {
     const last = this.told.get(key)
-    return last !== undefined && !NOT_HELD_BACK.has(key) && last.kind === kind
+    // A single source has its own rule: it stays one problem until a day has passed without a failure.
+    return last !== undefined && !NOT_HELD_BACK.has(key) && !key.startsWith('source:') && last.kind === kind
       && Math.abs(this.now() - last.at) < AGAIN_AFTER_MS
   }
 

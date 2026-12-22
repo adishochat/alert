@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { HOUR, MINUTE, systemClock } from '../src/clock.ts'
 import { Health, type NoticeKey } from '../src/health.ts'
 import type { Engine, JudgeConfig } from '../src/judge.ts'
-import type { SourceStatus } from '../src/reader.ts'
+import { Reader, type SourceStatus } from '../src/reader.ts'
 import { ResendError, type Resend } from '../src/resend.ts'
 import { readSettings, type Settings } from '../src/settings.ts'
+import type { Source } from '../src/sources.ts'
 import { Store, type EngineErrorReason, type EngineName } from '../src/store.ts'
 import { Workers, type EngineStatus } from '../src/workers.ts'
 
@@ -271,9 +272,9 @@ describe('sources', () => {
     await run(65)
     expect(resend.mails).toHaveLength(1)
     mend('site')
-    await run(1)
+    await run(24 * 60 + 1)
     failSource('site')
-    await run(3 * 60)
+    await run(61)
     expect(resend.mails).toHaveLength(2)
     expect(new Set(resend.mails.map(m => m.key)).size).toBe(2)
   })
@@ -620,13 +621,13 @@ describe('blips and changes of the Resend check', () => {
 
 describe('flapping', () => {
   test('one notice per key in 3 hours, and what is still wrong then is sent then', async () => {
-    failSource('site')
-    await run(61)                                            // told at minute 60
+    failSource('a', 'b')
+    await run(11)                                            // told at minute 10
     make()                                                   // the time of it is stored
-    mend('site')
+    mend('a', 'b')
     await run(1)
-    failSource('site')                                       // at minute 62
-    await run(178)                                           // up to minute 239
+    failSource('a', 'b')                                     // at minute 12
+    await run(178)                                           // up to minute 189
     expect(resend.mails).toHaveLength(1)
     await run(1)
     expect(resend.mails).toHaveLength(2)
@@ -639,6 +640,129 @@ describe('flapping', () => {
       await health.notice(key, 'x')
     }
     expect(resend.mails).toHaveLength(8)
+  })
+})
+
+describe('a single source that comes and goes', () => {
+  // 70 minutes of failing, then 40 to 90 good ones.
+  async function flap(spells: number): Promise<void> {
+    for (let i = 0; i < spells; i++) {
+      failSource('site')
+      await run(70)
+      mend('site')
+      await run(40 + (i * 17) % 51)
+    }
+  }
+
+  test('a week of it gives one notice', async () => {
+    await flap(75)
+    expect(Date.now() - NOW).toBeGreaterThan(6.5 * DAY)
+    expect(subjects()).toEqual(['Alert: source site is failing'])
+  })
+
+  test('a second one only after 24 hours without a failure', async () => {
+    await flap(1)
+    await run(23 * 60)                                       // less than a day since it last failed
+    failSource('site')
+    await run(61)
+    expect(resend.mails).toHaveLength(1)
+    mend('site')
+    await run(24 * 60 + 1)
+    failSource('site')
+    await run(60)
+    expect(resend.mails).toHaveLength(1)
+    await run(1)
+    expect(resend.mails).toHaveLength(2)
+  })
+
+  test('after a restart the 24 hours count from the start', async () => {
+    await flap(1)
+    await run(20 * 60)
+    make()
+    await run(23 * 60)
+    failSource('site')
+    await run(61)
+    expect(resend.mails).toHaveLength(1)
+    mend('site')
+    await run(24 * 60 + 1)
+    failSource('site')
+    await run(61)
+    expect(resend.mails).toHaveLength(2)
+  })
+})
+
+describe('sources while the database fails', () => {
+  const channels: Source[] = ['a', 'b'].map(id =>
+    ({ id, name: id, kind: 'telegram', url: `https://t.me/s/${id}`, intervalSeconds: 15 }))
+  let blocked: boolean
+  let posts: number
+
+  // A page with a new post at every read, so that every read has something to save.
+  const fetchText = async (url: string) => {
+    if (blocked) throw new Error('blocked')
+    const id = new URL(url).pathname.split('/').at(-1)
+    return `<div data-post="${id}/${++posts}"><div class="tgme_widget_message_text js-message_text">ידיעה</div>`
+      + `<time datetime="${new Date().toISOString()}" class="time">00:00</time></div>`
+  }
+  const database = (writable: boolean) => (store as any).db.exec(`PRAGMA query_only=${writable ? 0 : 1}`)
+
+  let reader: Reader
+  async function go(minutes: number): Promise<void> {
+    for (let i = 0; i < minutes; i++) {
+      for (const channel of channels) await reader.readOnce(channel)
+      await health.minute()
+      await pass(MINUTE)
+    }
+  }
+
+  beforeEach(() => {
+    blocked = false
+    posts = 0
+    reader = new Reader({ store, sources: channels, clock: systemClock, fetchText, onNew: () => {} })
+    health = new Health({
+      reader, store, settings: SETTINGS, clock: systemClock, resend: resend.asResend(), ping: async () => {},
+      workers: { status: engine => engines[engine], test: async () => {} },
+    })
+  })
+
+  test('a full disk makes no source or Telegram notice, also not just after it', async () => {
+    await go(5)
+    expect(reader.status().every(s => s.failingSince === null)).toBe(true)
+    database(false)
+    await go(90)
+    expect(reader.status().every(s => s.failingSince !== null)).toBe(true)
+    database(true)
+    // The reader may not have read well again yet.
+    for (let i = 0; i < 4; i++) {
+      await health.minute()
+      await pass(MINUTE)
+    }
+    await go(90)
+    expect(subjects()).toEqual(['Alert: the database is not working'])
+  })
+
+  test('a Telegram block right after it still gets its notice', async () => {
+    await go(5)
+    database(false)
+    await go(30)
+    database(true)
+    blocked = true
+    await go(15)                                             // 5 minutes after it works again, and 10 more
+    expect(subjects()).toEqual(['Alert: the database is not working'])
+    await go(1)
+    expect(subjects()).toEqual(['Alert: the database is not working', "Alert: Telegram isn't answering"])
+  })
+
+  test('the time of the outage does not count, the time before it does', async () => {
+    blocked = true
+    await go(6)
+    database(false)
+    await go(30)
+    database(true)
+    await go(5)
+    expect(subjects()).not.toContain("Alert: Telegram isn't answering")
+    await go(6)
+    expect(subjects()).toContain("Alert: Telegram isn't answering")
   })
 })
 
@@ -663,9 +787,9 @@ describe('the database', () => {
   test('other notices go out from memory when it cannot be read', async () => {
     vi.spyOn(store, 'getValue').mockImplementation(broken)
     make()
-    failSource('site')
-    await run(61)
-    expect(subjects()).toEqual(['Alert: the database is not working', 'Alert: source site is failing'])
+    await health.notice('send-failed', 'x')
+    await run(11)
+    expect(subjects()).toEqual(['Alert: an email could not be sent', 'Alert: the database is not working'])
   })
 
   test('a notice sent from memory is not sent again once it can be read', async () => {
