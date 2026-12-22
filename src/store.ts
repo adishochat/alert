@@ -235,6 +235,26 @@ export class Store {
         ({ row: toAnswer(row), post: { source: row.source, id: pId, at: pAt, text: pText, url: pUrl } }))
   }
 
+  // For the report: the answers given from `from` up to `to`, in the order they came.
+  answersBetween(from: number, to: number): { row: AnswerRow; post: Post; seenAt: number }[] {
+    // The post's columns are renamed where they would hide the answer's.
+    return this.all(
+      `SELECT a.*, p.id AS pId, p.at AS pAt, p.text AS pText, p.url AS pUrl, p.seenAt
+       FROM answers a JOIN posts p ON p.source = a.source AND p.id = a.postId
+       WHERE a.answeredAt >= ? AND a.answeredAt < ? ORDER BY a.rowid`, from, to)
+      .map(({ pId, pAt, pText, pUrl, seenAt, ...row }) =>
+        ({ row: toAnswer(row), post: { source: row.source, id: pId, at: pAt, text: pText, url: pUrl }, seenAt }))
+  }
+
+  emailsSince(since: number): EmailRow[] {
+    return this.all('SELECT * FROM emails WHERE createdAt >= ? ORDER BY createdAt, id', since)
+      .map(row => ({ ...row }) as EmailRow)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
   logCall(c: CallRow): void {
     this.insert('calls', c)
   }

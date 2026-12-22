@@ -267,3 +267,33 @@ test('prune keeps an open event with its old emails, answers and their posts', (
   expect(s.countEmails(0)).toBe(1)
   expect(s.waitingReports(id)).toHaveLength(1)
 })
+
+test('for the report: the answers of a span, each with its post and when that was read', () => {
+  s.addPosts([q('a', '1', 'first', NOW)], NOW + 5)
+  s.addPosts([q('a', '2', 'second', NOW)], NOW + 9)
+  s.logAnswer(answer(post('a', '1'), { answeredAt: NOW + 20 }))
+  s.logAnswer(answer(post('a', '2'), { answeredAt: NOW + 10 }))
+  s.logAnswer(answer(post('a', '2'), { answeredAt: NOW + 30 }))
+  const found = s.answersBetween(NOW + 10, NOW + 30)
+  expect(found.map(({ row, seenAt }) => [row.postId, row.answeredAt, seenAt])).toEqual([['1', NOW + 20, NOW + 5], ['2', NOW + 10, NOW + 9]])
+  expect(found[0]!.post).toEqual(post('a', '1', NOW, 'first'))
+  expect(found[0]!.row.official).toBe(false)
+})
+
+test('for the report: the emails written since a time, whatever their state', () => {
+  s.insertEmail(email(1, NOW - 1))
+  const sent = s.insertEmail(email(2, NOW))
+  s.updateEmail(sent, { state: 'sent', sentAt: NOW + 1 })
+  s.insertEmail(email(2, NOW + 2))
+  expect(s.emailsSince(NOW).map(e => [e.eventId, e.state])).toEqual([[2, 'sent'], [2, 'new']])
+})
+
+test('a closed store can be opened again and holds what was written', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'alert-'))
+  const first = new Store(join(dir, 'a.db'))
+  first.setValue('k', 'v')
+  first.close()
+  expect(() => first.getValue('k')).toThrow()
+  expect(new Store(join(dir, 'a.db')).getValue('k')).toBe('v')
+  rmSync(dir, { recursive: true, force: true })
+})

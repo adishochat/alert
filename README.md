@@ -1,1 +1,127 @@
 # alert
+
+A small service that reads public news sources and emails you when there is an extreme security event.
+It's meant to replace news push notifications. The emails are in Hebrew.
+
+**This is not an official warning system.** Alerts can be wrong, late or missing. A post can be false, an AI can misread
+it, and any part of the chain can be down. Follow the instructions of the official emergency services.
+
+## What it does
+
+It reads ten sources, every 15 seconds to every 2 minutes: eight public Telegram channels, a news site's feed and Google News.
+A free word check picks the posts worth a closer look. Claude and Gemini each read those, and either one can raise an alert.
+If neither can answer, a short list of strict Hebrew phrases decides.
+
+The rule it follows: **armed attackers in Israel or the West Bank, or at the border, right now.** Warnings, arrests, drills,
+old news and events abroad don't count.
+
+You get at most two emails about one event: the first report and then, if it happens, either an all-clear or an official
+word that it got much bigger. There are also caps of 5 alert emails an hour and 10 a day.
+
+The full rules are in the [design](docs/superpowers/specs/2026-12-22-alert-design.md).
+
+## What you need
+
+**You bring your own keys and sign-ins. None come with the code. Using each source, engine and mail service within its
+terms is up to you.** Read the terms: Telegram's content terms, for example, limit what may be done with its pages, and
+a Claude plan's terms describe ordinary individual use.
+
+- Node.js 22.18 or later.
+- For Claude: [Claude Code](https://code.claude.com), installed and signed in as the user that runs the service.
+- For Gemini: an MCP server with an `ask_gemini` tool, reachable over HTTP. The service sends it one `tools/call` request
+  with `prompt`, `system_instruction`, `model`, `temperature` and `max_output_tokens`, and no handshake before it.
+- To send mail: a [Resend](https://resend.com) account with a verified sending domain and a segment (a list of contacts).
+
+One engine is enough. To try the service without sending mail, you don't need Resend at all.
+
+## Run it
+
+```sh
+npm ci
+cp .env.example .env
+npm start
+```
+
+As it comes, it's in `log` mode: it prints each alert's subject and sends nothing. Then:
+
+```sh
+curl -i localhost:4400/ready     # 200 once it has started
+curl -i localhost:4400/health    # 200 while sources are read and an engine answers, else 503
+```
+
+`/health` says in a few fixed words what is wrong. An engine that is on gets a small test question at the start and once
+an hour when there is nothing else to ask it. The test counts toward that engine's daily cap.
+
+`Ctrl-C` or `SIGTERM` stops it. What it has read is kept in the database, so a restart goes on where it stopped.
+Run one copy at a time for each database.
+
+## Settings
+
+Settings go in `.env`, or in the environment. Never commit `.env`.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `ALERT_DB` | the database file; its folder is created for you | `data/alert.db` |
+| `HOST` | the address the web server listens on | `127.0.0.1` |
+| `PORT` | the port the web server listens on | `4400` |
+| `MAIL_MODE` | `log` prints and sends nothing; `resend` sends | `log` |
+| `MAIL_FROM` | the sender that readers see, on your verified domain | |
+| `OWNER_EMAIL` | where notices about problems go; it should also be in the segment | |
+| `RESEND_API_KEY` | the Resend API key; it needs full access | |
+| `RESEND_DOMAIN_ID` | the id of the sending domain in Resend | |
+| `RESEND_SEGMENT_ID` | the id of the segment that gets the alerts | |
+| `MONITOR_URL` | an address called once a minute while healthy, for an outside monitor; empty for none | |
+| `CLAUDE_BIN` | the Claude Code command; empty turns Claude off | `claude` |
+| `GEMINI_MCP_URL` | the Gemini MCP address, password included; empty turns Gemini off | |
+
+`resend` mode doesn't start without `MAIL_FROM`, `OWNER_EMAIL` and the three `RESEND_` settings.
+
+Use an outside monitor. A server that is down can't tell you so.
+
+## Sources
+
+The sources are in `config/sources.json`. Restart after a change. Each one has:
+
+- `id`: a short name of your own, unique. Don't give an old id to another source.
+- `name`: shown in the email.
+- `kind`: `telegram` or `rss`.
+- `url`: for Telegram, the channel's public page, `https://t.me/s/<channel>`; for RSS, the feed.
+- `intervalSeconds`: how often to read it.
+- `cut`: optional. Text where each post is cut off, such as a channel's fixed ending.
+
+The word check, the strict phrases and the instructions to the engines were written for Hebrew and English sources
+about Israel. They are in `src/words.ts` and `prompts/`.
+
+## The two dials
+
+Each engine has a `dial` from 0 to 100 in `config/judge.json`, and both start at 50. Higher means it sends on weaker
+reports. Lower means it must be surer. 0 turns the engine off.
+
+The same file has each engine's model, daily cap and time limit. Restart after a change.
+
+## What happened
+
+```sh
+npm run report -- 7
+```
+
+It shows the last 7 days: each alert with who raised it, both scores and how it ended, the calls and tokens of each day,
+the reports that sent nothing and why, and how long everything took. It holds titles from posts, so it's for you only.
+
+## Replay
+
+The design calls for a replay: running the judge over past posts, as if live, to prove the rules before trusting them.
+**It isn't in the code yet**, so `npm run replay` doesn't work. Until then, treat the dials as untested.
+
+## Development
+
+```sh
+npm test
+npm run typecheck
+```
+
+The tests use no network, no keys and no real mail.
+
+## License
+
+[MIT](LICENSE)
