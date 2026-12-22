@@ -274,8 +274,8 @@ answer in four calls: busy, or over 60 seconds.
 
 **Other rules:**
 - **Keeping Gemini free.** The models above cost nothing on Google's free tier, within a daily limit that only the owner can see in
-  Google AI Studio. The owner checks that the key's project has no billing, because with billing every call is charged. On the free
-  tier Google may use what it's sent, so it gets public posts only, never subscriber addresses.
+  Google AI Studio. The owner says the key is always free **[owner]**. If billing is ever added to its project, every call would be
+  charged, so don't add it. On the free tier Google may use what it's sent, so it gets public posts only, never subscriber addresses.
 - **The Gemini MCP address contains its password.** It's a server setting, and it never appears in code, logs or error messages.
 - **Check every answer.** In the test Gemini once returned a broken value for one post. Drop that post's entry, log it, and keep the rest.
 - **Posts are untrusted text.** Claude Code runs with every tool off, no connected services, no saved settings and an empty working
@@ -283,10 +283,11 @@ answer in four calls: busy, or over 60 seconds.
   the source's own post, and the headline is length-limited plain text.
 - **Don't use `--bare`.** It ignores a plan login, and the [documentation](https://code.claude.com/docs/en/headless) says it will
   become the default for `-p`. Pin the Claude Code version and test before updating.
-- **Risk:** Anthropic's [rules](https://code.claude.com/docs/en/legal-and-compliance) describe a plan login as being for ordinary
-  individual use, and say people building services should use a paid key. The owner doesn't want anything paid. Once the public can
-  sign up, Anthropic could limit the owner's Claude account. The free way around it is to turn Claude's dial to 0 at that point and
-  let Gemini judge alone, if the replay shows it's good enough. The owner decides before sign-up opens.
+- **Left open by the owner:** Anthropic's [rules](https://code.claude.com/docs/en/legal-and-compliance) describe a plan login as being
+  for ordinary individual use, and say people building services should use a paid key. The owner sees this as mostly for their own use, with
+  sign-up open to whoever wants it, and wants nothing paid. The small risk is that Anthropic limits the owner's Claude account if many
+  strangers sign up. The free way around it is to turn Claude's dial to 0 and let Gemini judge alone. This doesn't block the build or
+  the opening of sign-up.
 
 ### Event memory
 
@@ -394,7 +395,7 @@ design recommends it, because the others already work that way. **[call]**
 - The server deploys each repository's `main` automatically, with tests that can't use the network. The replay is a separate
   command, never part of a deploy. This repository isn't in that system yet; joining it means changes in the dashboard
   repository, some of which the owner installs by hand.
-- Steps only the owner can do: sign in Claude on the server, provide the Gemini MCP address and the Resend key, confirm the Gemini key has no billing, create the outside monitor account and the Turnstile key, approve
+- Steps only the owner can do: sign in Claude on the server, provide the Gemini MCP address and the Resend key, read Gemini's free daily limit in Google AI Studio, create the outside monitor account and the Turnstile key, approve
   DNS records, and install the server-side configuration. The owner's own address is a server setting.
 - Check early, on the server itself: can it read the Telegram pages; how is Claude signed in, and can this service use that login;
   and does the Gemini MCP answer from there? None of this has been checked yet.
