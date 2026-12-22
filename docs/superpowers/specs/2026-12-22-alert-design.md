@@ -94,7 +94,7 @@ Everything below is **[call]** unless marked. Emails and the sign-up page are in
 [הסרה מהרשימה]
 ```
 
-- **"זוהה על ידי" names the engine that raised the alert [owner]:** Claude, Gemini, or both if both had answered by then. If neither
+- **"זוהה על ידי" names the engine that raised the alert [owner]:** Claude, Gemini, or both when it took both. If neither
   was available it says "מילות מפתח".
 - The second email has the same layout. Its label says "עדכון, אושר ממקור נוסף" or "הוסר החשש", it names the time of the first email,
   and it ends with "לא יישלחו מיילים נוספים על האירוע הזה."
