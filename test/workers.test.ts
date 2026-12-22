@@ -100,6 +100,11 @@ function start(change: Partial<Deps> = {}, memory: Partial<Deps['memory']> = {})
   return workers
 }
 
+// The process is gone in the middle of whatever it did: nothing runs on, and nothing more is written.
+async function crash(): Promise<void> {
+  vi.clearAllTimers()
+}
+
 const after = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const settle = () => after(0)
 
@@ -458,6 +463,111 @@ describe('the cap', () => {
     expect(capsTold).toEqual(['claude'])
   })
 
+  test.each([
+    ['crashes', crash],
+    ['clean stops', () => workers.stop()],
+  ])('400 %s in the middle of a call cap the engine, and the post is not lost', async (_, end) => {
+    save(PHRASE)
+    for (let i = 0; i < 400; i++) {
+      start()
+      await settle()
+      await end()
+    }
+    expect(claude.calls).toHaveLength(400)
+    expect(emails).toEqual([])
+    start()
+    await settle()
+    expect(claude.calls).toHaveLength(400)
+    expect(errors('claude')).toEqual(Array(400).fill('other'))
+    expect(workers.status('claude').capped).toBe(true)
+    expect(capsTold).toEqual(['claude', 'gemini'])
+    expect(wordsEmails()).toHaveLength(1)
+  })
+
+  test('a finished call is counted once, whatever comes after it', async () => {
+    claude.reply = nothing
+    start()
+    await read('ירי')
+    await crash()
+    start()
+    await settle()
+    await workers.stop()
+    workers.start()
+    await settle()
+    expect(errors('claude')).toEqual([null])
+  })
+
+  test('a call that was cut off counts for the day it began', async () => {
+    vi.setSystemTime(LATE)
+    start()
+    await read('ירי')
+    await crash()
+    const tomorrow = israelDay(LATE).end
+    vi.setSystemTime(tomorrow + 10 * MINUTE)
+    logCalls('claude', 399, { at: tomorrow })
+    start()
+    await settle()
+    expect(store.callsSince('claude', 0).filter(call => call.at < tomorrow)).toEqual([
+      { engine: 'claude', at: LATE, ms: 0, error: 'other', posts: 1, tokensIn: 0, tokensOut: 0, test: false },
+    ])
+    expect(claude.calls).toHaveLength(2)                      // the 400th of its day
+  })
+
+  test('a test call that was cut off counts too', async () => {
+    start()
+    void workers.test('claude')
+    await workers.stop()
+    start()
+    expect(calls('claude')).toMatchObject([{ error: 'other', test: true }])
+  })
+
+  test('a call that was cut off stays noted until the log takes it', async () => {
+    start()
+    await read('ירי')
+    await crash()
+    const broken = vi.spyOn(store, 'getValue').mockImplementation(() => { throw new Error('database is locked') })
+    start()
+    broken.mockRestore()
+    void workers.test('claude')
+    await settle()
+    expect(calls('claude')).toMatchObject([{ error: 'other', test: false }])
+    expect(claude.last.texts).toEqual(['בדיקת מערכת: אין אירוע ביטחוני'])
+  })
+
+  test('after a call was cut off, the engine is failing until its next call ends, and the gap goes from its start', async () => {
+    start()
+    openEvent()
+    await read('ירי')
+    await crash()
+    vi.setSystemTime(NOW + 10 * SECOND)
+    start()
+    expect(workers.status('claude')).toMatchObject({ failingSince: NOW, reason: 'other' })
+    await after(50 * SECOND - 1)
+    expect(claude.calls).toHaveLength(1)
+    await after(1)
+    expect(claude.calls).toHaveLength(2)
+    claude.last.answer()
+    await settle()
+    expect(workers.status('claude')).toMatchObject({ failingSince: null, reason: null })
+  })
+
+  test('a call that was cut off uses up none of a post\'s two tries', async () => {
+    const post = save('ירי')
+    for (const end of [crash, () => workers.stop(), crash]) {
+      start()
+      await settle()
+      await end()
+    }
+    start()
+    claude.last.fail(new EngineError('timeout'))
+    await settle()
+    expect(stateOf('claude', post)).toBe('queued')
+    expect(claude.calls).toHaveLength(5)
+    claude.last.answer()
+    await settle()
+    expect(stateOf('claude', post)).toBe('answered')
+  })
+
   test('a restart keeps the day\'s count, and does not say it again', async () => {
     logCalls('claude', 399)
     claude.reply = nothing
@@ -602,6 +712,27 @@ describe('failures', () => {
     expect(queued('claude')).toEqual([])
   })
 
+  test('what an engine says about its failure is logged, once in 10 minutes for each message', async () => {
+    const wrongPath = new EngineError('other', 'the program could not be started')
+    claude.reply = call => call.fail(wrongPath)
+    gemini.reply = call => call.fail(new EngineError('other', 'Gemini answered with HTTP 500'))
+    start()
+    await read('ירי א')
+    await read('ירי ב')
+    expect(logged).toEqual([
+      ['engine failing', { engine: 'claude', error: wrongPath }],
+      ['engine failing', { engine: 'gemini', error: new EngineError('other', 'Gemini answered with HTTP 500') }],
+    ])
+    gemini.reply = call => call.fail(new EngineError('login', 'Gemini answered with HTTP 401'))
+    await read('ירי ג')
+    expect(logged.slice(2)).toEqual([
+      ['engine failing', { engine: 'gemini', error: new EngineError('login', 'Gemini answered with HTTP 401') }],
+    ])
+    await after(10 * MINUTE)
+    await read('ירי ד')
+    expect(logged).toHaveLength(5)
+  })
+
   test.each([
     ['ends only when it is told to', false, 22],
     ['pays no heed to that either', true, 24],
@@ -614,6 +745,7 @@ describe('failures', () => {
     await after(1)
     expect(claude.calls).toHaveLength(2)
     expect(claude.calls[0]!.signal.aborted).toBe(true)
+    expect(logged).toEqual([['engine failing', { engine: 'claude', error: new EngineError('timeout', 'the engine did not end its call') }]])
     expect(errors('claude')).toEqual(['timeout'])
     claude.last.answer()
     await settle()
@@ -621,7 +753,7 @@ describe('failures', () => {
   })
 
   test('a call is not repeated, and none is made, until it is in the log', async () => {
-    claude.reply = nothing
+    claude.reply = gemini.reply = nothing
     start()
     const logCall = vi.spyOn(store, 'logCall').mockImplementation(() => { throw new Error('disk full') })
     await read('ירי א')
@@ -637,6 +769,33 @@ describe('failures', () => {
     expect(errors('claude')).toEqual([null, null])
   })
 
+  test('no call is made before it is noted, and a batch keeps its second try', async () => {
+    start()
+    const setValue = store.setValue.bind(store)
+    const broken = vi.spyOn(store, 'setValue').mockImplementation((key, value) => {
+      if (value !== null) throw new Error('disk full')
+      setValue(key, value)
+    })
+    await read('ירי א')
+    await workers.test('claude')
+    await after(MINUTE)
+    expect(claude.calls).toEqual([])
+    expect(logged.map(([event, fields]) => [event, fields?.engine])).toEqual([['store failing', 'claude'], ['store failing', 'gemini']])
+    broken.mockRestore()
+    await after(5 * SECOND)
+    expect(claude.calls).toHaveLength(1)
+
+    vi.spyOn(store, 'setValue').mockImplementationOnce(setValue).mockImplementationOnce(() => { throw new Error('disk full') })
+    claude.last.fail(new EngineError('timeout'))
+    await read('ירי ב')
+    expect(claude.calls).toHaveLength(1)
+    await after(5 * SECOND)
+    expect(claude.last.texts).toEqual(['ירי א'])
+    claude.last.fail(new EngineError('timeout'))
+    await settle()
+    expect(claude.last.texts).toEqual(['ירי ב'])
+  })
+
   test('a count of tokens that the log cannot take does not hold up the engine', async () => {
     vi.spyOn(claude, 'ask').mockImplementation(async () => ({ raw: { hits: [] }, tokensIn: NaN, tokensOut: 1.5 }))
     start()
@@ -645,16 +804,17 @@ describe('failures', () => {
     expect(errors('claude')).toEqual([null, null])
   })
 
-  test('the store failing for a while delays the posts, and loses none', async () => {
+  test.each(['queued', 'background'] as const)('the store failing for a while at %s delays the posts, and loses none', async name => {
     claude.reply = nothing
     start()
-    const queuedPosts = vi.spyOn(store, 'queued').mockImplementation(() => { throw new Error('database is locked') })
+    const broken = vi.spyOn(store, name).mockImplementation(() => { throw new Error('database is locked') })
     await read('ירי')
     await after(20 * SECOND)
     expect(claude.calls).toEqual([])
-    queuedPosts.mockRestore()
+    broken.mockRestore()
     await after(5 * SECOND)
     expect(claude.calls).toHaveLength(1)
+    expect(errors('claude')).toEqual([null])
     expect(queued('claude')).toEqual([])
   })
 })
@@ -747,10 +907,13 @@ describe('status', () => {
 
 describe('a test call', () => {
   test('is stored nowhere but in the call log', async () => {
+    const earlier = save('ירי')
+    for (const engine of NAMES) store.leaveQueue(engine, [earlier], 'answered')
     claude.reply = call => call.answer(hit(0))
     start()
     await workers.test('claude')
     expect(claude.last.texts).toEqual(['בדיקת מערכת: אין אירוע ביטחוני'])
+    expect(claude.last.input.background).toEqual([])
     expect(calls('claude')).toMatchObject([{ at: NOW, error: null, posts: 1, test: true }])
     expect(emails).toEqual([])
     expect(store.hasSource('test')).toBe(false)
@@ -841,6 +1004,16 @@ describe('words, when no engine can answer', () => {
     expect(wordsEmails()).toHaveLength(1)
   })
 
+  test.each([30 * SECOND, HOUR])('a clock that is set back %d ms does not hold up the words', async step => {
+    claude.deaf = gemini.deaf = true
+    start()
+    await read(['ירי', 20], PHRASE)
+    await after(10 * SECOND)
+    vi.setSystemTime(Date.now() - step)
+    await after(46 * SECOND)
+    expect(wordsEmails()).toHaveLength(1)
+  })
+
   test('a post both engines gave up on before a crash is still decided', async () => {
     const post = save(PHRASE, 5)
     for (const engine of NAMES) store.leaveQueue(engine, [post], 'failed')
@@ -862,6 +1035,27 @@ describe('words, when no engine can answer', () => {
     // An attack in the evening isn't silenced by one in the morning.
     await read(PHRASE)
     expect(wordsEmails()).toHaveLength(2)
+  })
+
+  test('a phrase post held back by the quiet hour is logged once, without its text', async () => {
+    start({ config: dials(0, 0) })
+    const [sent, held] = await read([PHRASE, 1], `${PHRASE} בצפון`)
+    await after(MINUTE)
+    const [heldToo] = await read(PHRASE)
+    await after(MINUTE)
+    expect(outcome('words', sent!)).toBe('email')
+    expect(logged).toEqual([held!, heldToo!].map(post => ['words held back', { source: post.source, post: post.id }]))
+  })
+
+  test('a post that an engine can still answer is not logged as held back', async () => {
+    start()
+    openEvent()
+    await read(PHRASE)
+    await after(20 * SECOND)
+    claude.last.answer()
+    gemini.last.answer()
+    await after(MINUTE)
+    expect(logged).toEqual([])
   })
 
   test('an event that was not emailed does not silence the words', async () => {
@@ -918,7 +1112,7 @@ describe('starting and stopping', () => {
     expect(gemini.last.texts).toEqual(['ירי'])
   })
 
-  test('stop aborts the calls, logs no failure and leaves the posts queued', async () => {
+  test('stop aborts the calls and leaves the posts queued, and the calls are logged at the next start', async () => {
     start()
     await read('ירי א')
     await workers.stop()
@@ -935,6 +1129,22 @@ describe('starting and stopping', () => {
     expect(queued('claude')).toEqual(['ירי א', PHRASE])
     start()
     expect(claude.last.texts).toEqual(['ירי א', PHRASE])
+    expect(calls('claude')).toMatchObject([{ at: NOW, error: 'other', posts: 1 }])
+  })
+
+  test('a start before the stop has ended counts the call once', async () => {
+    start()
+    await read('ירי')
+    void workers.stop()
+    workers.start()
+    await settle()
+    expect(errors('claude')).toEqual(['other'])
+    expect(claude.calls).toHaveLength(2)
+    claude.last.answer()
+    void workers.stop()
+    workers.start()
+    await settle()
+    expect(errors('claude')).toEqual(['other', null])
   })
 
   test('an answer that came just before the stop is kept', async () => {

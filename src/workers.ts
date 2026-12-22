@@ -3,7 +3,7 @@
 import { HOUR, israelDay, MINUTE, type Clock } from './clock.ts'
 import { applyAnswer, settleClears, type MemoryDeps } from './events.ts'
 import { bar, buildInput, EngineError, oneLine, readHits, type CallResult, type Engine, type JudgeConfig } from './judge.ts'
-import type { CallRow, EngineErrorReason, EngineName, Post, Store } from './store.ts'
+import type { CallRow, EngineErrorReason, EngineName, EventRow, Post, Store } from './store.ts'
 import { hasAlarmPhrase, phraseAlert } from './words.ts'
 
 const BATCH_POSTS = 20
@@ -41,13 +41,17 @@ interface Lane {
   lastCallAt: number | null; lastOkAt: number | null; failingSince: number | null; reason: EngineErrorReason | null
 }
 
+// What one call is about. The note is how it's logged if it never ends.
+interface Question { posts: Post[]; open: EventRow[]; background: Post[]; note: CallRow }
+
 export class Workers {
   private deps: Deps
   private memory: MemoryDeps
   private lanes: Record<EngineName, Lane>
   private running = false
   private ticking: NodeJS.Timeout | undefined
-  private firstSeen = new Map<string, number>()          // phrase posts nobody has answered yet
+  // The phrase posts nobody has answered yet: since when, and whether the log says that the quiet hour holds them back.
+  private seen = new Map<string, { at: number; heldBack: boolean }>()
   private toldAt = new Map<string, number>()             // when each kind of trouble was last logged
 
   constructor(deps: Deps) {
@@ -67,7 +71,7 @@ export class Workers {
   start(): void {
     if (this.running) return
     this.running = true
-    this.firstSeen.clear()
+    this.seen.clear()
     this.ticking = setInterval(() => {
       settleClears(this.memory)
       this.decideByWords()
@@ -111,14 +115,16 @@ export class Workers {
   async test(engine: EngineName): Promise<void> {
     const lane = this.lanes[engine]
     if (!this.running || lane.calling) return
+    const post = { source: 'test', id: '0', at: this.now(), text: 'בדיקת מערכת: אין אירוע ביטחוני', url: '' }
+    let question: Question
     try {
-      this.writeUnsaved(lane)
+      this.settle(lane)
       if (!this.canAnswer(engine)) return
+      question = this.prepare(lane, [post], true)
     } catch (error) {
       return this.trouble('store failing', error, engine)
     }
-    const post = { source: 'test', id: '0', at: this.now(), text: 'בדיקת מערכת: אין אירוע ביטחוני', url: '' }
-    await this.call(lane, async calling => { await this.ask(lane, [post], calling, true) })
+    await this.call(lane, async calling => { await this.ask(lane, question, calling) })
   }
 
   status(engine: EngineName): EngineStatus {
@@ -164,7 +170,7 @@ export class Workers {
     if (!this.running || lane.calling) return
     let wait: number
     try {
-      this.writeUnsaved(lane)
+      this.settle(lane)
       wait = this.askIfDue(lane)
     } catch (error) {
       this.trouble('store failing', error, lane.name)
@@ -197,10 +203,11 @@ export class Workers {
     // The whole queue counts, so that an alarm phrase also hurries the batches before its own.
     const wait = lane.again ? Math.max(0, lane.again.from - now) : this.waitFor(lane.name, queue)
     if (wait > 0) return wait
+    const question = this.prepare(lane, posts, false)
     lane.again = undefined
     // A second try skips the waits anyway, so askNow stays for the call after it.
     if (!secondTry) lane.hurried = false
-    void this.call(lane, calling => this.askAbout(lane, posts, calling, secondTry))
+    void this.call(lane, calling => this.askAbout(lane, question, calling, secondTry))
     return 0
   }
 
@@ -230,6 +237,37 @@ export class Workers {
 
   // A call
 
+  // All that a call needs from the store. If this throws, no call is made and no try is used up.
+  private prepare(lane: Lane, posts: Post[], test: boolean): Question {
+    const { store } = this.deps
+    const at = this.now()
+    const open = test ? [] : store.openEvents(at), background = test ? [] : store.background(at - HOUR, posts)
+    // A call counts from the moment it starts, also when a stop or a crash cuts it off.
+    const note: CallRow = {
+      engine: lane.name, at, ms: 0, error: 'other', posts: posts.length, tokensIn: 0, tokensOut: 0, test,
+    }
+    store.setValue(noteKey(lane), JSON.stringify(note))
+    return { posts, open, background, note }
+  }
+
+  private logCall(lane: Lane, call: CallRow): void {
+    const { store } = this.deps
+    store.tx(() => {
+      store.logCall(call)
+      store.setValue(noteKey(lane), null)
+    })
+  }
+
+  // Before a call: everything about the calls before it goes into the log, or it throws.
+  private settle(lane: Lane): void {
+    this.writeUnsaved(lane)
+    const note = this.deps.store.getValue(noteKey(lane))
+    if (note === null) return
+    const cutOff: CallRow = JSON.parse(note)
+    this.logCall(lane, cutOff)
+    learn(lane, cutOff)
+  }
+
   private call(lane: Lane, run: (calling: AbortController) => Promise<void>): Promise<void> {
     const calling = lane.calling = new AbortController()
     return lane.ended = run(calling).catch(error => this.trouble('engine failing', error, lane.name)).then(() => {
@@ -239,8 +277,9 @@ export class Workers {
     })
   }
 
-  private async askAbout(lane: Lane, posts: Post[], calling: AbortController, secondTry: boolean): Promise<void> {
-    const failure = await this.ask(lane, posts, calling)
+  private async askAbout(lane: Lane, question: Question, calling: AbortController, secondTry: boolean): Promise<void> {
+    const { posts } = question
+    const failure = await this.ask(lane, question, calling)
     if (failure === null || failure === STOPPED) return
     // After these two, a second try would only fail again.
     if (secondTry || failure === 'login' || failure === 'limit')
@@ -249,29 +288,26 @@ export class Workers {
   }
 
   // One call, its answer applied and the call logged. Returns why it failed, or null; it never throws.
-  private async ask(lane: Lane, posts: Post[], calling: AbortController, test = false): Promise<Failure | null> {
-    const { store } = this.deps, { name } = lane
-    const askedAt = this.now()
+  private async ask(lane: Lane, question: Question, calling: AbortController): Promise<Failure | null> {
+    const { posts, open, background, note } = question, { engine: name, at: askedAt } = note
     let result: CallResult | undefined, failure: EngineErrorReason | null = null
     try {
-      const input = test ? buildInput(askedAt, posts, [], [])
-        : buildInput(askedAt, posts, store.openEvents(askedAt), store.background(askedAt - HOUR, posts))
-      result = await this.answerInTime(lane, input, calling)
+      result = await this.answerInTime(lane, buildInput(askedAt, posts, open, background), calling)
       const { hits, dropped } = readHits(result.raw, posts)
       if (dropped.length) this.log('answer entries dropped', { engine: name, dropped })
       // Not in a transaction of its own: askNow and onCap would run before the save.
-      if (!test) applyAnswer(this.memory, { by: name, askedAt, posts, hits })
+      if (!note.test) applyAnswer(this.memory, { by: name, askedAt, posts, hits })
     } catch (error) {
-      // The posts stay queued for the next start.
+      // For the next start: the posts stay queued, and the note is logged.
       if (calling.signal.reason === STOPPED) return STOPPED
       failure = this.reasonOf(lane, calling, error)
     }
     const call: CallRow = {
-      engine: name, at: askedAt, ms: this.now() - askedAt, error: failure, posts: posts.length,
-      tokensIn: whole(result?.tokensIn), tokensOut: whole(result?.tokensOut), test,
+      ...note, ms: this.now() - askedAt, error: failure,
+      tokensIn: whole(result?.tokensIn), tokensOut: whole(result?.tokensOut),
     }
     learn(lane, call)
-    this.save(lane, () => store.logCall(call))
+    this.save(lane, () => this.logCall(lane, call))
     return failure
   }
 
@@ -279,7 +315,7 @@ export class Workers {
   private async answerInTime(lane: Lane, input: string, calling: AbortController): Promise<CallResult> {
     const { signal } = calling
     const limit = this.deps.config[lane.name].timeoutSeconds * 1000 + GRACE_MS
-    const overdue = setTimeout(() => calling.abort(new EngineError('timeout')), limit)
+    const overdue = setTimeout(() => calling.abort(new EngineError('timeout', 'the engine did not end its call')), limit)
     const { promise: givenUp, reject } = Promise.withResolvers<never>()
     let giveUp: NodeJS.Timeout | undefined
     const onAbort = () => { giveUp = setTimeout(() => reject(signal.reason), GRACE_MS) }
@@ -294,10 +330,11 @@ export class Workers {
   }
 
   private reasonOf(lane: Lane, calling: AbortController, error: unknown): EngineErrorReason {
-    if (calling.signal.aborted) return 'timeout'
-    if (error instanceof EngineError) return error.reason
-    this.trouble('engine failing', error, lane.name)
-    return 'other'
+    const cause: unknown = calling.signal.aborted ? calling.signal.reason : error
+    const known = cause instanceof EngineError
+    // An engine has only a few messages, and each says something else about what's wrong.
+    this.trouble('engine failing', cause, lane.name, known ? cause.message : '')
+    return known ? cause.reason : 'other'
   }
 
   // What can't be written now is written before the engine is asked again: the cap counts the calls in the log, and a
@@ -323,13 +360,25 @@ export class Workers {
     this.guarded(() => {
       const now = this.now()
       const waiting = this.deps.store.unanswered(now - WORDS_TOO_OLD_MS).filter(({ post }) => phraseAlert(post.text))
-      this.firstSeen = new Map(waiting.map(({ post }) => [keyOf(post), this.firstSeen.get(keyOf(post)) ?? now]))
+      const before = this.seen
+      this.seen = new Map()
+      for (const { post } of waiting) {
+        const seen = before.get(keyOf(post)) ?? { at: now, heldBack: false }
+        // The machine's clock may have been set back meanwhile.
+        seen.at = Math.min(seen.at, now)
+        this.seen.set(keyOf(post), seen)
+      }
       if (!waiting.length) return
       const able = Object.values(this.lanes).map(lane => lane.name).filter(engine => this.canAnswer(engine))
       for (const { post, queuedFor } of waiting) {
-        const inTime = now - this.firstSeen.get(keyOf(post))! < WORDS_AFTER_MS
+        const seen = this.seen.get(keyOf(post))!
+        const inTime = now - seen.at < WORDS_AFTER_MS
         if (inTime && queuedFor.some(engine => able.includes(engine))) continue
-        this.guarded(() => { if (!this.wordsAreQuiet(post)) this.sendByWords(post) })
+        this.guarded(() => {
+          if (!this.wordsAreQuiet(post)) return this.sendByWords(post)
+          if (!seen.heldBack) this.log('words held back', { source: post.source, post: post.id })
+          seen.heldBack = true
+        })
       }
     })
   }
@@ -364,8 +413,8 @@ export class Workers {
     return this.deps.clock.now()
   }
 
-  private trouble(event: string, error: unknown, engine?: EngineName): void {
-    this.atMostEvery10Minutes(`${event} ${engine}`, () => this.log(event, { engine, error }))
+  private trouble(event: string, error: unknown, engine?: EngineName, message = ''): void {
+    this.atMostEvery10Minutes(`${event} ${engine} ${message}`, () => this.log(event, { engine, error }))
   }
 
   // Some trouble comes back every second.
@@ -400,5 +449,7 @@ function nextBatch(queue: Post[]): Post[] {
 
 // The log takes nothing but whole numbers, and a call that can't be logged stops its engine.
 const whole = (count: unknown) => Number.isSafeInteger(count) ? count as number : 0
+
+const noteKey = (lane: Lane) => `call:${lane.name}`
 
 const keyOf = (post: Post) => JSON.stringify([post.source, post.id])
