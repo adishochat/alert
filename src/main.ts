@@ -112,18 +112,24 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
     guarded('health failing', () => health.minute())
   }
 
+  // Nothing is sent, read or asked until the port is ours: a second copy must end before it does anything.
   async function start(): Promise<void> {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(settings.port, settings.host, () => {
+          server.off('error', reject)
+          server.on('error', error => surprise('server failing', error))
+          resolve()
+        })
+      })
+    } catch (error) {
+      await stop()
+      throw error
+    }
+    if (stopping.signal.aborted) return void server.close()
     prune()
     guarded('mailer failing', () => mailer.flush())
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(settings.port, settings.host, () => {
-        server.off('error', reject)
-        server.on('error', error => surprise('server failing', error))
-        resolve()
-      })
-    })
-    if (stopping.signal.aborted) return void server.close()
     reader.start()
     workers.start()
     timers.push(setInterval(everyMinute, MINUTE), setInterval(prune, DAY))
@@ -148,7 +154,8 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
   }
 
   let halted: Promise<void> | undefined
-  return { start, stop: () => halted ??= halt(), server, store }
+  const stop = () => halted ??= halt()
+  return { start, stop, server, store }
 }
 
 // Resolves once no connection is left. Requests still open after a moment are cut off.

@@ -126,3 +126,12 @@ test('an AggregateError keeps the errors inside it, as when fetch fails', () => 
   const printed = JSON.parse(logged(['s3cret'], { error })).error
   expect(printed.cause.errors.map((e: Error) => e.message)).toEqual(['connect ECONNREFUSED [hidden]', 'connect ENETUNREACH'])
 })
+
+test('CLAUDE_BIN with a slash must be absolute, and the error does not show it', () => {
+  for (const bin of ['./claude', 'bin/claude', '../claude']) {
+    expect(() => readSettings({ CLAUDE_BIN: bin })).toThrow(/^CLAUDE_BIN must be a command name or an absolute path$/)
+  }
+  expect(readSettings({ CLAUDE_BIN: 'claude-next' }).claudeBin).toBe('claude-next')
+  expect(readSettings({ CLAUDE_BIN: '/opt/bin/claude' }).claudeBin).toBe('/opt/bin/claude')
+  expect(readSettings({ CLAUDE_BIN: '' }).claudeBin).toBe('')
+})

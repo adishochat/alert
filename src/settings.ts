@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path'
+
 export interface Settings {
   dbPath: string; host: string; port: number; mailMode: 'log' | 'resend'; mailFrom: string; ownerEmail: string
   resendApiKey: string; resendDomainId: string; resendSegmentId: string; monitorUrl: string
@@ -15,6 +17,10 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
   const port = Number(portText)
   if (!/^\d+$/.test(portText) || port < 1 || port > 65535) throw new Error('PORT must be a whole number from 1 to 65535')
 
+  // A relative path would be looked up in Claude's empty working folder.
+  const claudeBin = env.CLAUDE_BIN ?? 'claude'
+  if (claudeBin.includes('/') && !isAbsolute(claudeBin)) throw new Error('CLAUDE_BIN must be a command name or an absolute path')
+
   const missing = mailMode === 'resend' ? NEEDED_TO_SEND.filter(name => !env[name]) : []
   if (missing.length) throw new Error(`Missing settings: ${missing.join(', ')}`)
 
@@ -29,7 +35,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     resendDomainId: env.RESEND_DOMAIN_ID || '',
     resendSegmentId: env.RESEND_SEGMENT_ID || '',
     monitorUrl: env.MONITOR_URL || '',
-    claudeBin: env.CLAUDE_BIN ?? 'claude',
+    claudeBin,
     geminiMcpUrl: env.GEMINI_MCP_URL || '',
   }
 }

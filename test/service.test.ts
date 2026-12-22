@@ -369,9 +369,9 @@ async function freePort(): Promise<number> {
   return port
 }
 
-function run(port: number, code = '') {
+function run(port: number, code = '', claudeBin = '') {
   const child: ChildProcess = spawn(process.execPath, ['--import', preload(code), MAIN], {
-    env: { PATH: process.env.PATH, PORT: String(port), ALERT_DB: join(dir, 'alert.db'), CLAUDE_BIN: '' },
+    env: { PATH: process.env.PATH, PORT: String(port), ALERT_DB: join(dir, 'alert.db'), CLAUDE_BIN: claudeBin },
     stdio: ['ignore', 'pipe', 'ignore'],
   })
   let printed = ''
@@ -404,7 +404,43 @@ test('a port that is taken ends the program with one line', async () => {
   vi.useRealTimers()
   const holder = createServer().listen(0, '127.0.0.1')
   await once(holder, 'listening')
-  const program = run((holder.address() as AddressInfo).port)
+  // With an engine on, so that there would be something to leave behind.
+  const program = run((holder.address() as AddressInfo).port, '', 'claude')
   expect(await program.ended).toEqual({ code: 1, events: ['not started'] })
   holder.close()
 }, 20_000)
+
+test('a second copy on the same port and database does nothing, and leaves nothing', async () => {
+  pages.a = [REPORT]
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const broadcasts: string[] = []
+  const mail = fakeResend({
+    createBroadcast: async b => {
+      await held
+      return `b${broadcasts.push(b.subject)}`
+    },
+  })
+  const first = await start({ resend: mail.resend })
+  await wait(5000)
+  expect(first.store.unsentEmails()).toHaveLength(1)
+  const timers = vi.getTimerCount()
+
+  let asked = 0
+  const count = async () => { asked++; throw new Error('not to be called') }
+  const second = buildService({
+    settings: settings({ port: (first.server.address() as AddressInfo).port }), judge: CONFIG, sources: sources('a'),
+    clock: systemClock, fetchText: count, engines: [{ name: 'claude', ask: count }],
+    resend: fakeResend({ createBroadcast: count, sendBroadcast: count, broadcastStatus: count, domainStatus: count }).resend,
+    log: () => {},
+  })
+  await expect(second.start()).rejects.toThrow('EADDRINUSE')
+  expect(vi.getTimerCount()).toBe(timers)
+  expect(() => second.store.unsentEmails()).toThrow()
+  await wait(5 * MINUTE)
+  expect(asked).toBe(0)
+
+  release()
+  await wait(MINUTE)
+  expect(broadcasts).toHaveLength(1)
+})

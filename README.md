@@ -71,7 +71,7 @@ Settings go in `.env`, or in the environment. Never commit `.env`.
 | `RESEND_DOMAIN_ID` | the id of the sending domain in Resend | |
 | `RESEND_SEGMENT_ID` | the id of the segment that gets the alerts | |
 | `MONITOR_URL` | an address called once a minute while healthy, for an outside monitor; empty for none | |
-| `CLAUDE_BIN` | the Claude Code command; empty turns Claude off | `claude` |
+| `CLAUDE_BIN` | the Claude Code command, as a name or an absolute path; empty turns Claude off | `claude` |
 | `GEMINI_MCP_URL` | the Gemini MCP address, password included; empty turns Gemini off | |
 
 `resend` mode doesn't start without `MAIL_FROM`, `OWNER_EMAIL` and the three `RESEND_` settings.
