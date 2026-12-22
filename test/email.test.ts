@@ -111,6 +111,7 @@ test('a title loses new lines, links and direction marks; an empty one falls bac
   const marks = '\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff\u200b\u0007'
   expect(cleanTitle(`${marks}ירי\r\nבצומת\t תפוח ${marks}`, 50, '')).toBe('ירי בצומת תפוח')
   expect(cleanTitle('ירי http://a.example/x בצומת HTTPS://b.example t.me/c/1 www.d.example תפוח', 50, '')).toBe('ירי בצומת תפוח')
+  expect(cleanTitle('example.co.il', 50, 'bit.ly/x')).toBe('אירוע ביטחוני')
   expect(cleanTitle('ירי ht\u200btps://a.example', 50, '')).toBe('ירי')
   expect(cleanTitle('{ירי}', 50, '')).toBe('(ירי)')
   expect(cleanTitle(`https://a.example ${marks}`, 50, 'פיגוע\nבצומת')).toBe('פיגוע בצומת')
@@ -139,6 +140,74 @@ test('a post with nothing to quote gets no quote', () => {
   expect(m.html).not.toContain('class="quote"')
 })
 
+const addresses = [
+  'http://example.com/a?b=1', 'HTTPS://example.com', 'www.example', 'www.example.com/x', 't.me/example/5', 'bit.ly/x', 'example.co.il',
+  'Example.COM', 'example.com:8080/a', 'sub.example-site.org?q=bit.ly', 'bit.ly#x', 'user.name+x@example.co.il', 'mailto:user@example.com',
+  'xn--example.xn--4dbrk0ce', 'exämple.com', '192.168.10.20/example', 'example。com',
+  'example.com-based', 'example.co.il_x',
+  'exam\u200bple.com', 'bit\u2060.ly/x', 'ht\u00adtps://example.com', 'user\u200f@\u200eexample.com',
+]
+const trace = /example|exämple|bit|www|t\.me|:\/\/|@|192|user|mailto|\p{Script=Latin}{2}[.。]\p{Script=Latin}{2}/iu
+
+// What a reader gets, without the two links the email is meant to have.
+function leftOver(m: { html: string; text: string }) {
+  const html = m.html.replace(/<style>[\s\S]*<\/style>/, '').replace('href="https://t.me/moriahdoron/1"', '')
+  return [html, m.text.replace('https://t.me/moriahdoron/1', '')].map(body => body.replaceAll(UNSUBSCRIBE, ''))
+}
+
+test.each(addresses)('no address stays: %j', address => {
+  for (const text of [`ירי ${address} בצומת`, `ירי ב${address} בצומת`, `ירי:${address}`, `ירי (${address}), בצומת`, `ירי.${address}`]) {
+    const m = render({ title: text, post: post({ text }) })
+    for (const body of leftOver(m)) expect(body).not.toMatch(trace)
+    expect(m.subject).not.toMatch(trace)
+    expect(m.subject).toContain('ירי')
+    expect(m.text).toContain('"ירי')
+  }
+})
+
+test('a Latin ending on a Hebrew name goes too', () => {
+  expect(cleanTitle('ראו דוגמה.com/x ודוגמה.co.il כאן', 50, '')).not.toMatch(/\.[a-z]/)
+})
+
+test('punctuation around an address stays', () => {
+  expect(cleanTitle('ראו (example.com). כן: a@example.com, ב-bit.ly/x', 50, '')).toBe('ראו (). כן: , ב-')
+})
+
+test('times, dates, numbers and Hebrew abbreviations stay', () => {
+  const text = 'ב-07:03 ביום 4.12.2026 ירו 7.62 מ"מ, 1.5km לפי דובר צה"ל. נפצעו.הכוחות בארה"ב U.S. ו-5.56mm'
+  expect(cleanTitle(text, 200, '')).toBe(text)
+  expect(render({ post: post({ text }) }).text).toContain(`"${text}"`)
+})
+
+test('a post that is only an address gets no quote box, and cannot be the title', () => {
+  const m = render({ title: 'bit.ly/x', post: post({ text: ' https://example.com/a \n example.co.il ' }) })
+  expect(m.html).not.toContain('class="quote"')
+  expect(m.text).not.toContain('"')
+  expect(m.subject).toBe('🔴 דיווח: אירוע ביטחוני')
+})
+
+test.each([
+  'a.'.repeat(50_000), 'a'.repeat(100_000), '.'.repeat(100_000) + 'a', 'a.a1'.repeat(25_000), '@a.bc'.repeat(20_000),
+  'א.com'.repeat(20_000), 'ab.cd/'.repeat(17_000),
+])('a hostile post is read in linear time (%#)', { timeout: 20_000 }, text => {
+  const began = performance.now()
+  render({ title: text, post: post({ text }) })
+  expect(performance.now() - began).toBeLessThan(1000)
+})
+
+test('the heading has its own limit of 50 characters', () => {
+  const title = 'אבגד '.repeat(8).trim() + 'ה'
+  expect(length(title)).toBe(40)
+  const m = render({ kind: 'cleared', title, firstEmailAt: at(7, 3) })
+  expect(length(m.subject)).toBeLessThanOrEqual(50)
+  expect(m.subject.endsWith('…')).toBe(true)
+  expect(m.html).toContain(`>${title}</h1>`)
+  expect(m.text).toContain(`\n${title}\n`)
+  const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(render({ title: 'אבגד '.repeat(20) }).html)![1]!
+  expect(length(heading)).toBeLessThanOrEqual(50)
+  expect(heading.endsWith('…')).toBe(true)
+})
+
 test('post text cannot add markup', () => {
   const attack = '<img src=x onerror=1>'
   const m = renderAlert({ ...golan, title: attack, post: post({ text: `${attack} "&` }) }, attack)
@@ -160,7 +229,7 @@ test('post text cannot use Resend placeholders', () => {
 
 test('no images, scripts or outside styles, and no link but the source post and unsubscribe', () => {
   const m = render({ post: post({ text: '<a href="https://evil.example">כאן</a>', url: 'https://t.me/a/1?x="><b>&y=2' }) })
-  expect(m.html).not.toMatch(/<(img|script|link|iframe|form|b)\b|@import|url\(| src=/i)
+  expect(m.html).not.toMatch(/<(img|script|link|iframe|form|b)\b|@import|url\(| src=|evil/i)
   expect(hrefs(m.html)).toEqual(['https://t.me/a/1?x=&quot;&gt;&lt;b&gt;&amp;y=2', UNSUBSCRIBE])
 })
 

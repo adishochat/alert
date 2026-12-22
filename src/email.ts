@@ -8,7 +8,7 @@ import type { By, EmailKind, Store } from './store.ts'
 
 export interface Rendered { subject: string; preview: string; html: string; text: string }
 
-const SUBJECT_MAX = 50, QUOTE_MAX = 300
+const SUBJECT_MAX = 50, HEADING_MAX = 50, QUOTE_MAX = 300
 const UNSUBSCRIBE = '{{{RESEND_UNSUBSCRIBE_URL}}}'
 
 const LAST_EMAIL = 'לא יישלחו מיילים נוספים על האירוע הזה.'
@@ -39,7 +39,43 @@ const asText = (value: string) => value.replaceAll('{', '(')
 
 // Control and direction characters, which can reorder the text around them. White space is left for the caller.
 const invisible = /(?![\t\n\v\f\r])[\p{Cc}\p{Cf}]/gu
-const links = /(?:https?:\/\/|www\.|\bt\.me\/)\S*/gi
+// Mail programs turn bare addresses into links, so none from a post may stay. All patterns here must be linear.
+const links = /(?:(?:https?|ftp|tg):\/\/|mailto:|www\.)\S*/gi
+// A Latin ending on a Hebrew name.
+const hebrewNames = /(?<=\p{Script=Hebrew})\.(?:com|net|org|info|il)(?![a-z])(?:\/\S*)?/giu
+// Letters that aren't Hebrew, digits and dots. Each whole run is matched once, which keeps the search linear.
+const runs = /(?<![[\p{L}\p{M}\p{N}_\-.。．｡]--\p{Script=Hebrew}])[[\p{L}\p{M}\p{N}_\-.。．｡]--\p{Script=Hebrew}]+/gv
+const localPart = /^[[\p{L}\p{M}\p{N}.!#$%&'*+\-=?^_`\{\|\}~]--\p{Script=Hebrew}]$/v
+const path = /(?::\d+)?(?:\/\S*|[?#]\S+)?/y
+
+function isAddress(run: string): boolean {
+  const labels = run.split(/[.。．｡]/)
+  if (labels.length === 4 && labels.every(label => /^\d{1,3}$/.test(label))) return true
+  // A name and then an ending of letters, so times, dates and numbers are not addresses.
+  return labels.some((label, i) => i > 0 && labels[i - 1] !== '' && /^(?:\p{L}[\p{L}\p{M}]+(?![\p{L}\p{M}\p{N}])|xn--[a-z0-9\-]{2})/iu.test(label))
+}
+
+function withoutAddresses(text: string): string {
+  const rest = text.replace(links, '').replace(hebrewNames, '')
+  let kept = '', done = 0
+  for (const match of rest.matchAll(runs)) {
+    let from = match.index, to = from + match[0].length
+    if (from < done) continue
+    // Punctuation around an address stays, and is no part of it.
+    while (from < to && '.-'.includes(rest[from]!)) from++
+    while (to > from && '.-'.includes(rest[to - 1]!)) to--
+    if (!isAddress(rest.slice(from, to))) continue
+    if (rest[from - 1] === '@') {
+      from--
+      while (from > done && localPart.test(rest[from - 1]!)) from--
+    }
+    path.lastIndex = to
+    path.exec(rest)
+    kept += rest.slice(done, from)
+    done = path.lastIndex || to
+  }
+  return kept + rest.slice(done)
+}
 
 function cut(text: string, max: number): string {
   const chars = [...text]
@@ -50,15 +86,13 @@ function cut(text: string, max: number): string {
 }
 
 export function cleanTitle(raw: string, max: number, fallback: string): string {
-  const clean = (text: string) => text.replace(invisible, '').replace(links, '')
+  const clean = (text: string) => withoutAddresses(text.replace(invisible, ''))
     .replaceAll('{', '(').replaceAll('}', ')').replace(/\s+/g, ' ').trim()
   return cut(clean(raw) || clean(fallback) || 'אירוע ביטחוני', max)
 }
 
 function quoted(text: string): string {
-  const lines = text
-    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
-    .replace(invisible, '')
+  const lines = withoutAddresses(text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(invisible, ''))
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -73,7 +107,8 @@ function detectedBy(by: By[]): string {
 
 export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
   const kind = KINDS[r.kind]
-  const title = cleanTitle(r.title, SUBJECT_MAX - [...kind.prefix].length, r.post.text)
+  const heading = cleanTitle(r.title, HEADING_MAX, r.post.text)
+  const subject = kind.prefix + asText(cleanTitle(r.title, SUBJECT_MAX - [...kind.prefix].length, r.post.text))
   const time = hhmm(r.post.at)
   const first = r.kind === 'first' || r.firstEmailAt === null ? null : hhmm(r.firstEmailAt)
   const preview = [first ? `${kind.lead} מ-${first}` : kind.lead, time, sourceName].join(' · ')
@@ -87,7 +122,7 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
 
   const bodyHtml = [
     `<span class="${kind.color}" style="display:inline-block;padding:4px 10px;border-radius:6px;font-size:14px;font-weight:bold;background:${light[`${kind.color}Back`]};color:${light[kind.color]}">${kind.label}</span>`,
-    `<h1 class="text" style="margin:12px 0 4px;font-size:26px;font-weight:bold;line-height:1.3;color:${light.text}">${asHtml(title)}</h1>`,
+    `<h1 class="text" style="margin:12px 0 4px;font-size:26px;font-weight:bold;line-height:1.3;color:${light.text}">${asHtml(heading)}</h1>`,
     `<p class="secondary" style="margin:0;font-size:14px;color:${light.secondary}">${asHtml(byline)}</p>`,
     quote && `<div class="quote text" style="margin:16px 0 0;padding:12px 16px;border-radius:8px;font-size:16px;line-height:1.5;background:${light.quote};color:${light.text}">"${asHtml(quote).replaceAll('\n', '<br>')}"</div>`,
     url && `<p style="margin:16px 0 0"><a class="button" href="${asHtml(url)}" style="display:inline-block;padding:12px 24px;border-radius:8px;font-size:16px;font-weight:bold;text-decoration:none;background:${light.button};color:#ffffff">${button}</a></p>`,
@@ -100,13 +135,13 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
 
   const text = [
     kind.label, '',
-    asText(title), asText(byline), '',
+    asText(heading), asText(byline), '',
     ...(quote ? [`"${asText(quote)}"`, ''] : []),
     ...(url ? [`${button}: ${asText(url)}`, ''] : []),
     kind.next, '──────────', detected, notOfficial, `${unsubscribe}: ${UNSUBSCRIBE}`,
   ].join('\n')
 
-  return { subject: kind.prefix + asText(title), preview: asText(preview), html: layout({ preview, bodyHtml }), text }
+  return { subject, preview: asText(preview), html: layout({ preview, bodyHtml }), text }
 }
 
 // `preview` is plain text; `bodyHtml` is put in as it is. The classes are what the dark version recolours.
