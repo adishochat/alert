@@ -35,18 +35,23 @@ const light = COLORS.light, dark = COLORS.dark
 const FONT = `-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif`
 
 const asHtml = (value: string) => escapeHtml(value).replaceAll('{', '&#123;')
-const asText = (value: string) => value.replaceAll('{', '(')
+const asText = (value: string) => value.replaceAll('{', '(').replaceAll('}', ')')
 
-// Control and direction characters, which can reorder the text around them. White space is left for the caller.
-const invisible = /(?![\t\n\v\f\r])[\p{Cc}\p{Cf}]/gu
+// Control and direction characters, which can reorder the text around them. White space is left for the caller. The first
+// group is what stays: the tags that spell out a flag, and the joiner between two emoji.
+const invisible =
+  /(\u{1F3F4}[\u{E0020}-\u{E007F}]+|(?<=\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]?)\u200D(?=\p{Extended_Pictographic}))|(?![\t\n\v\f\r])[\p{Cc}\p{Cf}]/gu
+const withoutInvisible = (text: string) => text.replace(invisible, (_, kept?: string) => kept ?? '')
 // Mail programs turn bare addresses into links, so none from a post may stay. All patterns here must be linear.
-const links = /(?:(?:https?|ftp|tg):\/\/|mailto:|www\.)\S*/gi
+// What is left of an address once it has begun. It ends before punctuation that a Hebrew letter follows.
+const tail = String.raw`(?:(?![,;:!?.()\[\]{}<>"'“”‘’…|–—][א-ת])\S)*`
+const links = new RegExp(String.raw`(?:(?:https?|ftp|tg):\/\/|mailto:|www\.)${tail}`, 'giu')
 // A Latin ending on a Hebrew name.
-const hebrewNames = /(?<=\p{Script=Hebrew})\.(?:com|net|org|info|il)(?![a-z])(?:\/\S*)?/giu
+const hebrewNames = new RegExp(String.raw`(?<=\p{Script=Hebrew})\.(?:com|net|org|info|il)(?![a-z])(?:(?=\/)${tail})?`, 'giu')
 // Letters that aren't Hebrew, digits and dots. Each whole run is matched once, which keeps the search linear.
 const runs = /(?<![[\p{L}\p{M}\p{N}_\-.。．｡]--\p{Script=Hebrew}])[[\p{L}\p{M}\p{N}_\-.。．｡]--\p{Script=Hebrew}]+/gv
 const localPart = /^[[\p{L}\p{M}\p{N}.!#$%&'*+\-=?^_`\{\|\}~]--\p{Script=Hebrew}]$/v
-const path = /(?::\d+)?(?:\/\S*|[?#]\S+)?/y
+const path = new RegExp(String.raw`(?::\d+)?(?:(?=\/|[?#]\S)${tail})?`, 'yu')
 
 function isAddress(run: string): boolean {
   const labels = run.split(/[.。．｡]/)
@@ -86,13 +91,13 @@ function cut(text: string, max: number): string {
 }
 
 export function cleanTitle(raw: string, max: number, fallback: string): string {
-  const clean = (text: string) => withoutAddresses(text.replace(invisible, ''))
+  const clean = (text: string) => withoutAddresses(withoutInvisible(text))
     .replaceAll('{', '(').replaceAll('}', ')').replace(/\s+/g, ' ').trim()
   return cut(clean(raw) || clean(fallback) || 'אירוע ביטחוני', max)
 }
 
 function quoted(text: string): string {
-  const lines = withoutAddresses(text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(invisible, ''))
+  const lines = withoutAddresses(withoutInvisible(text.replace(/\r\n?|[\u2028\u2029]/g, '\n')))
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -109,12 +114,13 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
   const kind = KINDS[r.kind]
   const heading = cleanTitle(r.title, HEADING_MAX, r.post.text)
   const subject = kind.prefix + asText(cleanTitle(r.title, SUBJECT_MAX - [...kind.prefix].length, r.post.text))
+  const name = cleanTitle(sourceName, Infinity, r.post.source)
   const time = hhmm(r.post.at)
   const first = r.kind === 'first' || r.firstEmailAt === null ? null : hhmm(r.firstEmailAt)
-  const preview = [first ? `${kind.lead} מ-${first}` : kind.lead, time, sourceName].join(' · ')
-  const byline = [time, sourceName, ...(first ? [`המייל הראשון נשלח ב-${first}`] : [])].join(' · ')
+  const preview = [first ? `${kind.lead} מ-${first}` : kind.lead, time, name].join(' · ')
+  const byline = [time, name, ...(first ? [`המייל הראשון נשלח ב-${first}`] : [])].join(' · ')
   const quote = quoted(r.post.text)
-  const url = /^https:\/\/\S+$/.test(r.post.url) ? r.post.url : null
+  const url = /^https:\/\/[^\s\p{Cc}\p{Cf}]+$/u.test(r.post.url) ? r.post.url : null
   const detected = `זוהה על ידי: ${detectedBy(r.by)}`
   const notOfficial = 'המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.'
   const button = 'לדיווח המקורי', unsubscribe = 'הסרה מהרשימה'
@@ -136,7 +142,8 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
   const text = [
     kind.label, '',
     asText(heading), asText(byline), '',
-    ...(quote ? [`"${asText(quote)}"`, ''] : []),
+    // Every line is marked, so that a post can't pass its own lines off as the email's.
+    ...(quote ? [`"${asText(quote)}"`.replace(/^/gm, '> '), ''] : []),
     ...(url ? [`${button}: ${asText(url)}`, ''] : []),
     kind.next, '──────────', detected, notOfficial, `${unsubscribe}: ${UNSUBSCRIBE}`,
   ].join('\n')
@@ -168,8 +175,8 @@ export function layout(parts: { preview: string; bodyHtml: string }): string {
 </head>
 <body class="page" style="margin:0;padding:16px 8px;background:${light.page};font-family:${FONT}">
 <div style="display:none;max-height:0;overflow:hidden">${asHtml(parts.preview)}</div>
-<table role="presentation" align="center" width="560" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;margin:0 auto">
-<tr><td class="card" style="padding:24px 20px;border-radius:12px;text-align:right;overflow-wrap:anywhere;word-break:break-word;background:${light.card};font-family:${FONT}">
+<table role="presentation" dir="rtl" align="center" width="560" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;margin:0 auto">
+<tr><td class="card" dir="rtl" style="padding:24px 20px;border-radius:12px;text-align:right;overflow-wrap:anywhere;word-break:break-word;background:${light.card};font-family:${FONT}">
 ${parts.bodyHtml}
 </td></tr>
 </table>

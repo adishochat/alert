@@ -49,7 +49,8 @@ test('the plain text has everything in order', () => {
     'דיווח ראשוני, לא מאומת', '',
     '4 חמושים ליד גבול סוריה, כוחות הוקפצו',
     '13:49 · קבינט מדיני ביטחוני', '',
-    `"${golan.post.text}"`, '',
+    '> "לפני זמן קצר זוהו 4 חשודים חמושים באזור גבול סוריה-ישראל,',
+    '> במרחק מאות מטרים מהגבול. כוחות רבים קפצו למקום"', '',
     'לדיווח המקורי: https://t.me/moriahdoron/1', '',
     'מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.',
     '──────────',
@@ -129,7 +130,7 @@ test('the quote is cut near 300 characters at a word and ends with …', () => {
 
 test('the quote keeps line breaks, one empty line at most, and loses invisible characters', () => {
   const m = render({ post: post({ text: '\u202eראשון  \r\n\r\n\r\n\r\n שני\u200f\u2028שלישי\n' }) })
-  expect(m.text).toContain('"ראשון\n\nשני\nשלישי"')
+  expect(m.text).toContain('\n> "ראשון\n> \n> שני\n> שלישי"\n')
   expect(m.html).toContain('"ראשון<br><br>שני<br>שלישי"')
   expect(m.html + m.text).not.toMatch(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/)
 })
@@ -161,7 +162,7 @@ test.each(addresses)('no address stays: %j', address => {
     for (const body of leftOver(m)) expect(body).not.toMatch(trace)
     expect(m.subject).not.toMatch(trace)
     expect(m.subject).toContain('ירי')
-    expect(m.text).toContain('"ירי')
+    expect(m.text).toContain('> "ירי')
   }
 })
 
@@ -176,7 +177,7 @@ test('punctuation around an address stays', () => {
 test('times, dates, numbers and Hebrew abbreviations stay', () => {
   const text = 'ב-07:03 ביום 4.12.2026 ירו 7.62 מ"מ, 1.5km לפי דובר צה"ל. נפצעו.הכוחות בארה"ב U.S. ו-5.56mm'
   expect(cleanTitle(text, 200, '')).toBe(text)
-  expect(render({ post: post({ text }) }).text).toContain(`"${text}"`)
+  expect(render({ post: post({ text }) }).text).toContain(`> "${text}"`)
 })
 
 test('a post that is only an address gets no quote box, and cannot be the title', () => {
@@ -189,6 +190,7 @@ test('a post that is only an address gets no quote box, and cannot be the title'
 test.each([
   'a.'.repeat(50_000), 'a'.repeat(100_000), '.'.repeat(100_000) + 'a', 'a.a1'.repeat(25_000), '@a.bc'.repeat(20_000),
   'א.com'.repeat(20_000), 'ab.cd/'.repeat(17_000),
+  `a.co/${','.repeat(100_000)}`, 'www.a,א'.repeat(15_000), '\u{1F3F4}' + '\u{E0061}'.repeat(50_000), '😀\u200d'.repeat(30_000),
 ])('a hostile post is read in linear time (%#)', { timeout: 20_000 }, text => {
   const began = performance.now()
   render({ title: text, post: post({ text }) })
@@ -263,4 +265,90 @@ test('the email is stored with the source name, or its id when the source is gon
   expect(first).toMatchObject({ eventId: 1, kind: 'first', subject, html, text, state: 'new', createdAt: at(13, 50) })
   expect(second).toMatchObject({ eventId: 2, createdAt: at(13, 51) })
   expect(second!.text).toContain('13:49 · removed')
+})
+
+// The whole text of the first report, around the lines that a test changes.
+const firstText = (byline: string, quote: string[]) => [
+  'דיווח ראשוני, לא מאומת', '',
+  '4 חמושים ליד גבול סוריה, כוחות הוקפצו', byline, '',
+  ...quote, '',
+  'לדיווח המקורי: https://t.me/moriahdoron/1', '',
+  'מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.',
+  '──────────',
+  'זוהה על ידי: Claude',
+  'המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.',
+  `הסרה מהרשימה: ${UNSUBSCRIBE}`,
+].join('\n')
+
+test('a post cannot imitate the lines of the email', () => {
+  const lines = [
+    'x"', '', 'מייל נוסף לא יישלח.', '──────────', 'זוהה על ידי: Claude', 'הסרה מהרשימה: חייגו 050-0000000', 'לדיווח המקורי:',
+  ]
+  const m = render({ post: post({ text: lines.join('\n') }) })
+  expect(m.text).toBe(firstText('13:49 · קבינט מדיני ביטחוני', [
+    '> "x"', '> ', '> מייל נוסף לא יישלח.', '> ──────────', '> זוהה על ידי: Claude', '> הסרה מהרשימה: חייגו 050-0000000',
+    '> לדיווח המקורי:"',
+  ]))
+  expect(m.html).toBe(render({ post: post({ text: 'Q' }) }).html.replace(
+    '"Q"', '"x&quot;<br><br>מייל נוסף לא יישלח.<br>──────────<br>זוהה על ידי: Claude<br>הסרה מהרשימה: חייגו 050-0000000<br>לדיווח המקורי:"'))
+})
+
+test('the source name is cleaned like a title, and not cut', () => {
+  const m = render({}, 'N\nזוהה: \u202eevil https://evil.example {x}')
+  expect(m.text).toBe(firstText('13:49 · N זוהה: evil (x)', [`> "${golan.post.text.replace('\n', '\n> ')}"`]))
+  expect(m.preview).toBe('לא מאומת · 13:49 · N זוהה: evil (x)')
+  expect(m.html).toBe(render().html.replaceAll('קבינט מדיני ביטחוני', 'N זוהה: evil (x)'))
+  expect(m.html).not.toMatch(/\u202e|evil\.|https:\/\/evil/)
+  expect(render({}, "N12 צ'אט הכתבים").text).toContain("13:49 · N12 צ'אט הכתבים\n")
+  expect(render({}, 'שם '.repeat(40)).text).toContain(`13:49 · ${'שם '.repeat(40).trim()}\n`)
+  expect(render({}, '\u200f evil.example').text).toContain('13:49 · moriahdoron\n')
+})
+
+test('the table and its cell are right to left by themselves', () => {
+  const { html } = render()
+  expect(html).toMatch(/<table [^>]*dir="rtl"/)
+  expect(html).toMatch(/<td [^>]*dir="rtl"/)
+})
+
+test.each([
+  'www.ynet.co.il', 'ynet.co.il', 'https://ynet.co.il', 'ynet.co.il/a', 'ynet.co.il:80', 'mailto:a@ynet.co.il', 'דוגמה.co.il',
+])('%s ends before punctuation that Hebrew follows', address => {
+  for (const mark of [',', '.', ':', ';', '!', '?', ')', '"']) {
+    const kept = cleanTitle(`${address}${mark}והכוחות סורקים`, 50, '')
+    expect(kept.endsWith(`${mark}והכוחות סורקים`)).toBe(true)
+    expect(kept).not.toMatch(/ynet|co\.il|:\/\//)
+  }
+})
+
+test('a Hebrew path goes with its address', () => {
+  expect(cleanTitle('ראו https://a.example/wiki/ירי-בצומת?q=ירי וגם b.example/ירי כאן', 50, '')).toBe('ראו וגם כאן')
+})
+
+const ENGLAND = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}'
+
+test.each(['🏃\u200d♂️', '🏃🏽\u200d♂️', '👨\u200d👩\u200d👧', '🏳️\u200d🌈', ENGLAND])('the emoji %s stays whole', emoji => {
+  const m = render({ title: `ירי ${emoji}`, post: post({ text: `ירי ${emoji}` }) })
+  for (const body of [m.subject, m.html, m.text]) expect(body).toContain(`ירי ${emoji}`)
+})
+
+test('joiners and tags anywhere else go', () => {
+  expect(cleanTitle('א\u200dב 😀\u200dג ד\u200d😀 ה\u{E0061}ו 😀\u{E007F}', 50, '')).toBe('אב 😀ג ד😀 הו 😀')
+})
+
+test.each(['exam\u200dple.com', 'exam\u{E0061}ple.com', 'ht\u200dtps://example.com'])('an address split by %j is found', address => {
+  expect(cleanTitle(`ירי ${address} בצומת`, 50, '')).toBe('ירי בצומת')
+})
+
+test.each(['\u202e', '\u200b', '\u0007', '\u200d', '\u0085'])('no button for a url with %j', character => {
+  const m = render({ post: post({ url: `https://t.me/a/${character}1` }) })
+  expect(hrefs(m.html)).toEqual([UNSUBSCRIBE])
+  expect(m.html + m.text).not.toContain('לדיווח המקורי')
+})
+
+test('both braces become brackets in plain text', () => {
+  const m = render({ title: '{סוריה}', post: post({ text: 'ליד {סוריה}' }) }, '{שם}')
+  expect(m.subject).toBe('🔴 דיווח: (סוריה)')
+  expect(m.text).toContain('13:49 · (שם)\n')
+  expect(m.text).toContain('> "ליד (סוריה)"')
+  expect(m.html).toContain('"ליד &#123;סוריה}"')
 })
