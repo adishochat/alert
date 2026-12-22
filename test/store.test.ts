@@ -130,6 +130,16 @@ test('waiting reports are the waits_ answers of an event with their posts, oldes
   expect(s.waitingReports(7)).toStrictEqual([{ row: first, post: early }, { row: second, post: late }])
 })
 
+test('reports are all answers of an event with their posts, in the order they came', () => {
+  const early = post('a', '1', 10), late = post('b', '2', 20)
+  s.addPosts([{ post: late, queue: true }, { post: early, queue: true }], 0)
+  const first = answer(late, { eventId: 7, outcome: 'email' })
+  const second = answer(early, { eventId: 7, by: 'gemini', kind: 'same', official: true })
+  for (const row of [first, second, answer(late, { eventId: 8 }), answer(early)]) s.logAnswer(row)
+  expect(s.reports(7)).toStrictEqual([{ row: first, post: late }, { row: second, post: early }])
+  expect(s.reports(9)).toEqual([])
+})
+
 test('unsent emails are the new and drafted ones, oldest first', () => {
   const late = s.insertEmail(email(1, 20))
   const early = s.insertEmail(email(1, 10))

@@ -208,12 +208,21 @@ export class Store {
     return row ? row.eventId : null
   }
 
+  // All answers of an event, in the order they came.
+  reports(eventId: number): { row: AnswerRow; post: Post }[] {
+    return this.answersWithPosts('a.eventId = ? ORDER BY a.rowid', eventId)
+  }
+
+  // Oldest post first.
   waitingReports(eventId: number): { row: AnswerRow; post: Post }[] {
+    return this.answersWithPosts(`a.eventId = ? AND a.outcome GLOB 'waits_*' ORDER BY p.at, a.rowid`, eventId)
+  }
+
+  private answersWithPosts(where: string, eventId: number): { row: AnswerRow; post: Post }[] {
     // The post's columns are renamed where they would hide the answer's.
     return this.all(
       `SELECT a.*, p.id AS pId, p.at AS pAt, p.text AS pText, p.url AS pUrl
-       FROM answers a JOIN posts p ON p.source = a.source AND p.id = a.postId
-       WHERE a.eventId = ? AND a.outcome GLOB 'waits_*' ORDER BY p.at, a.rowid`, eventId)
+       FROM answers a JOIN posts p ON p.source = a.source AND p.id = a.postId WHERE ${where}`, eventId)
       .map(({ pId, pAt, pText, pUrl, ...row }) =>
         ({ row: toAnswer(row), post: { source: row.source, id: pId, at: pAt, text: pText, url: pUrl } }))
   }

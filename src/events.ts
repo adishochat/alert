@@ -6,6 +6,8 @@ export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = H
 // Channels go on repeating a report after it was ruled out, and engines call that `same` or `bigger`: on 30 Nov 2026 one
 // did three minutes later. After this long it's taken for a new attack.
 export const REPEATS_MS = 15 * MINUTE
+// An event of unknown area, such as an alert by words, could be anywhere, so it takes in other reports only briefly.
+const UNKNOWN_AREA_MS = 10 * MINUTE
 const TOO_OLD_MS = 30 * MINUTE, OTHER_ENGINE_MS = 20_000
 const HOURLY_CAP = 5, DAILY_CAP = 10
 
@@ -23,7 +25,7 @@ export interface MemoryDeps {
   askNow: (engine: EngineName) => void                   // skip the pacing wait
   queueEmail: (r: EmailRequest) => void
   onCap: () => void
-  onError?: (error: unknown) => void                     // settleClears has nobody to throw to
+  onError?: (error: unknown) => void                     // for what fails in settleClears, or after an answer was saved
 }
 
 // One transaction. `afterwards` runs only once everything is saved.
@@ -66,7 +68,7 @@ function decide(r: Reading, i: number): Decision {
   const strength = strengthOf(r, hit)
   if (strength !== 'strong' && strength !== 'weak') return { eventId: null, outcome: strength }
   const strong = strength === 'strong'
-  const { event, kind } = eventFor(r, i, hit)
+  const { event, kind } = eventFor(r, i, hit, strong)
   if (kind === 'cleared' && !event) return NOTHING
   if (event && event.firstEmailAt !== null) return afterFirstEmail(r, hit, kind, event, strong)
   if (kind === 'cleared') return { eventId: relate(r, event, hit, { closed: true }), outcome: 'none' }
@@ -87,29 +89,39 @@ function strengthOf(r: Reading, hit: Hit): 'strong' | 'weak' | 'earlier' | 'belo
 // 2. Which event
 
 // The kind can change on the way: a `new` that belongs to a known event is `same` or `bigger`.
-function eventFor(r: Reading, i: number, hit: Hit): { event: EventRow | null; kind: Kind } {
+function eventFor(r: Reading, i: number, hit: Hit, strong: boolean): { event: EventRow | null; kind: Kind } {
   // By the post's time, so that a slow engine still finds an event that was waiting then.
-  const open = r.d.store.openEvents(hit.post.at).filter(event => !isOver(event, hit))
-  const known = knownEvent(r, i, hit, open)
+  const open = r.d.store.openEvents(hit.post.at)
+  const known = knownEvent(r, i, hit, strong, open)
   if (hit.kind === 'cleared') return { event: known ?? null, kind: 'cleared' }
-  if (!known) return eventNearNew(open, hit)
+  if (!known) return eventNearNew(r, open, hit)
   // Nobody was told about this event, but its attack may have gone out under another one: its area was unknown until now,
   // or its 10 minutes were over. Then it must not send a first email of its own.
   const area = areaWith(known, hit)
-  const told = known.firstEmailAt === null && area !== 'unknown' && emailedNear(open, hit, event => event.area === area)
+  const told = known.firstEmailAt === null && area !== 'unknown' && emailedNear(r, open.filter(event => event.area === area), hit)
   if (told) return { event: told, kind: 'bigger' }
   return { event: known, kind: hit.kind === 'new' ? 'same' : hit.kind }
 }
 
 // The event the other engine already gave this post, or else the one the hit points at.
-function knownEvent(r: Reading, i: number, hit: Hit, open: EventRow[]): EventRow | undefined {
-  // A post's event is always open at the post's own time, unless it was closed or is over; then a sure report must be
-  // able to start over.
+function knownEvent(r: Reading, i: number, hit: Hit, strong: boolean, open: EventRow[]): EventRow | undefined {
+  // A post's event is always open at the post's own time, unless it was closed; then a sure report must be able to start
+  // over.
   const ownId = r.d.store.eventOf(hit.post)
   const own = open.find(event => event.id === ownId)
-  if (own || hit.kind === 'new') return own
+  if (own && !isOver(own, hit) && !(strong && leaves(r, own, hit))) return own
+  if (hit.kind === 'new') return undefined
+  // The latest event is chosen first and may then turn out to be over: the hit never falls back to an older one.
   const event = hit.event === null ? open.findLast(event => fits(event.area, hit.area)) : namedEvent(r, i, open)
-  return event && fits(event.area, hit.area) ? event : undefined
+  return event && fits(event.area, hit.area) && !isOver(event, hit) ? event : undefined
+}
+
+// Whether a sure report leaves the event the other engine chose for its post: neither engine can overrule the other, so
+// one that sees another attack must still be able to send. Not if this very post already sent an email.
+function leaves(r: Reading, own: EventRow, hit: Hit): boolean {
+  if (own.firstEmailAt === null || hit.kind === 'cleared') return false
+  if (r.d.store.reports(own.id).some(({ row, post }) => row.outcome === 'email' && samePost(post, hit.post))) return false
+  return hit.kind === 'new' ? !takesIn(r, own, hit) : !fits(withoutPost(r, own, hit.post).area, hit.area)
 }
 
 // Whether an all-clear has put the event behind us, so that this hit can't belong to it.
@@ -149,8 +161,8 @@ function areaWith(event: EventRow, hit: Hit): Area {
 // 3. "New" near an open event
 
 // Reports of one attack come from many places at once, and must not become an email each.
-function eventNearNew(open: EventRow[], hit: Hit): { event: EventRow | null; kind: Kind } {
-  const emailed = emailedNear(open, hit, event => fits(event.area, hit.area))
+function eventNearNew(r: Reading, open: EventRow[], hit: Hit): { event: EventRow | null; kind: Kind } {
+  const emailed = emailedNear(r, open, hit)
   if (emailed) return { event: emailed, kind: 'bigger' }
   // An unknown area isn't enough here: joining the wrong event could make an alert out of two unrelated weak reports.
   const unsent = open.findLast(event => event.firstEmailAt === null && event.area === hit.area && hit.area !== 'unknown'
@@ -159,12 +171,28 @@ function eventNearNew(open: EventRow[], hit: Hit): { event: EventRow | null; kin
   return { event: null, kind: 'new' }
 }
 
-function emailedNear(open: EventRow[], hit: Hit, inArea: (event: EventRow) => boolean): EventRow | undefined {
+function emailedNear(r: Reading, open: EventRow[], hit: Hit): EventRow | undefined {
+  return open.findLast(event => event.firstEmailAt !== null && takesIn(r, event, hit))
+}
+
+// Whether a `new` counts as a further report of an emailed event: from its area, and soon after another report of it.
+function takesIn(r: Reading, event: EventRow, hit: Hit): boolean {
+  const { at } = hit.post
   // A cleared event still takes in posts from before its all-clear: a slow engine may only now report one.
-  const counts = ({ secondKind, clearedAt }: EventRow) =>
-    secondKind !== 'cleared' || (clearedAt !== null && hit.post.at <= clearedAt)
-  return open.findLast(event => event.firstEmailAt !== null && counts(event) && inArea(event)
-    && apart(event.lastRelatedAt, hit.post.at) < SAME_AREA_MS)
+  if (event.secondKind === 'cleared' && (event.clearedAt === null || at > event.clearedAt)) return false
+  const { area, posts } = withoutPost(r, event, hit.post)
+  const within = area === 'unknown' ? UNKNOWN_AREA_MS : SAME_AREA_MS
+  // Later reports count only if the email went out after this post. If not, they are news to people just like this one.
+  const toldSince = event.firstEmailAt! >= at
+  return fits(area, hit.area) && posts.some(other => (other.at <= at || toldSince) && apart(other.at, at) < within)
+}
+
+// The event as it would be without this post. The other engine may just have put the post there, which would make the
+// event look recent and can even have given it its area.
+function withoutPost(r: Reading, event: EventRow, post: Post): { area: Area; posts: Post[] } {
+  const others = r.d.store.reports(event.id).filter(other => !samePost(other.post, post))
+  const area = others.find(({ row }) => row.area !== 'unknown')?.row.area ?? 'unknown'
+  return { area, posts: others.map(other => other.post) }
 }
 
 // 4. No email yet
@@ -313,7 +341,8 @@ function answerRow(a: Answer, post: Post, hit: Hit | undefined, decision: Decisi
 function inOneTurn(d: MemoryDeps, run: (turn: Turn) => void): void {
   const afterwards: (() => void)[] = []
   d.store.tx(() => run({ d, now: d.now(), afterwards }))
-  for (const call of afterwards) call()
+  // An error thrown from here would look as if nothing was saved.
+  for (const call of afterwards) reportingErrors(d, call)
 }
 
 function reportingErrors(d: MemoryDeps, run: () => void): void {
@@ -323,7 +352,7 @@ function reportingErrors(d: MemoryDeps, run: () => void): void {
     try {
       d.onError?.(error)
     } catch {
-      // The other events go on without the report.
+      // The rest goes on without the report.
     }
   }
 }
