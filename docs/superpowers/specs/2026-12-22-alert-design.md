@@ -139,14 +139,14 @@ channels and feeds ──► reader ──► judge (Claude) ──► event mem
 
 | Source | Address | Subscribers | Why |
 |---|---|---|---|
-| חדשות בטחון מהשטח ללא צנזורה | `t.me/s/lelotsenzura` | 83,560 | in the first three in four of the six events tested, and only about 10 posts a day |
+| חדשות בטחון מהשטח ללא צנזורה | `t.me/s/lelotsenzura` | 83,560 | in the first three in five of the six events tested, and only about 10 posts a day |
 | הלל ביטון רוזן | `t.me/s/hallelbittonrosen` | 35,109 | first on 7 Oct 2023 and 18 Oct 2024 |
 | קבינט מדיני ביטחוני, Assraf & Kadosh | `t.me/s/moriahdoron` | 47,649 | first on 4 Dec 2026 |
 | חדשות ישראל ללא צנזורה | `t.me/s/israel1` | 301,563 | first on 9 Dec 2026 |
 | חדשות ישראל בטלגרם | `t.me/s/newsil` | 125,636 | first on 23 Oct 2026 |
 | N12 צ'אט הכתבים | `t.me/s/N12chat` | 51,316 | seconds behind the first on 4 Dec 2026; a professional newsroom |
 | ynet on Telegram | `t.me/s/ynetalerts` | 111,815 | named by the owner |
-| אבו עלי אקספרס | `t.me/s/abualiexpress` | 571,716 | named by the owner; often first with Arab media |
+| אבו עלי אקספרס | `t.me/s/abualiexpress` | 571,716 | named by the owner; follows Arab media |
 | ynet website, news flashes | `ynet.co.il/Integration/StoryRss1854.xml` | | still works if Telegram blocks the server |
 | Reuters headlines, through Google News | RSS search for `site:reuters.com` with Israel terms | | named by the owner |
 
@@ -154,19 +154,20 @@ Telegram channels are read every 15 seconds, the ynet website every 30 seconds a
 
 **How the channels were chosen.** The owner asked to try every Israeli news channel with more than 20,000 subscribers. On
 22 Dec 2026, about 230 channel names from directories, cross-links and memory were checked; 34 had more than 20,000. That
-isn't guaranteed to be every one. The 25 that fit were timed on six real events, using the times on their own posts:
+isn't guaranteed to be every one. Of the 25 that fit, 24 could be read, and those were timed on six real events, using the
+times on their own posts:
 
 | Event | First of all | Best of ynet and Abu Ali | Gained |
 |---|---|---|---|
 | 7 Oct 2023 | 07:14 Bitton Rosen | 07:19 | 5 min |
 | 18 Oct 2024, from Jordan | 11:04 Bitton Rosen | 11:14 | 10 min |
 | 23 Oct 2026, Hebron | 07:18 `newsil` | 07:26 | 8 min |
-| 30 Nov 2026, Tekoa | 17:23 `lelotsenzura` | 17:26 | 3 min |
+| 30 Nov 2026, Tekoa | 17:23 `lelotsenzura` | 17:26 | 2 min |
 | 4 Dec 2026, Golan | 13:49 Assraf & Kadosh | 13:56 | 7 min |
 | 9 Dec 2026, Syrian border | 21:41 `israel1` | 22:06 | 25 min |
 
 - Sources live in one config list, so adding or removing a channel is a one-line change.
-- Large channels tested and left out because they were slower or added nothing: `danielamram3`, `yediotnews25`,
+- Large channels tested and left out because they were never first: `danielamram3`, `yediotnews25`,
   `arabworld301news`, `baznews9`, `realtimesecurity1`, `Intellinews`, `idf_telegram`, `amitsegal` and others.
 - **GLOBAL ANALYST** is `@GLOBAL_Telegram_MOKED` (54,119 subscribers). It hides its posts from the web, so only a Telegram
   account could read it. Left out of this version.
