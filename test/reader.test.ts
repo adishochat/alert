@@ -217,6 +217,65 @@ test('a failure halfway through a catch-up stores nothing, so the next read star
   expect(count()).toBe(1 + 40)
 })
 
+test('from the second failed catch-up in a row, what was fetched is stored and queued', async () => {
+  seed('100')
+  answers.set(A, page(...range(141, 160)))
+  answers.set(`${A}?before=141`, page(...range(121, 140)))
+  const r = reader()
+  await r.readOnce(channel())
+  expect(count()).toBe(1)
+  expect(onNew).not.toHaveBeenCalled()
+
+  vi.advanceTimersByTime(1000)
+  await r.readOnce(channel())
+  expect(count()).toBe(1 + 40)
+  expect(queued()).toHaveLength(40)
+  expect(queued()[0]).toBe('121')
+  expect(onNew).toHaveBeenCalledTimes(1)
+  expect(r.status()[0]).toMatchObject({ lastOkAt: null, failingSince: NOW })
+  expect(r.delayFor(channel())).toBe(60_000)
+
+  // The next read starts from the new last seen id, which the newest page reaches.
+  await r.readOnce(channel())
+  expect(r.status()[0]).toMatchObject({ lastOkAt: NOW + 1000, failingSince: null })
+  expect(logged.map(([event]) => event)).toEqual(['source failing', 'source recovered'])
+})
+
+test('a successful read starts the count of failed catch-ups again', async () => {
+  seed('100')
+  answers.set(A, page(...range(121, 140)))
+  const r = reader()
+  await r.readOnce(channel())
+  answers.set(`${A}?before=121`, page(...range(100, 120)))
+  await r.readOnce(channel())
+  answers.set(A, page(...range(181, 200)))
+  await r.readOnce(channel())            // ?before=181 is missing
+  expect(count()).toBe(1 + 40)
+})
+
+test('a failed newest page does not count as a failed catch-up', async () => {
+  seed('100')
+  const r = reader()
+  await r.readOnce(channel())
+  answers.set(A, page(...range(121, 140)))
+  await r.readOnce(channel())
+  expect(count()).toBe(1)
+})
+
+test('an async onNew that rejects is logged and does not escape', async () => {
+  let id = 0
+  const r = reader([channel()], async () => page({ id: ++id }))
+  onNew.mockImplementation(async () => { throw new Error('boom') })
+  await r.readOnce(channel())
+  await r.readOnce(channel())
+  await vi.advanceTimersByTimeAsync(0)
+  expect(logged.map(([event]) => event)).toEqual(['onNew failing'])
+  onNew.mockImplementation(async () => {})
+  await r.readOnce(channel())
+  await vi.advanceTimersByTimeAsync(0)
+  expect(logged.map(([event]) => event)).toEqual(['onNew failing', 'onNew recovered'])
+})
+
 test('one source failing leaves the others running', async () => {
   answers.set('https://t.me/s/b', page({ id: 1 }))
   const r = reader([channel('a'), channel('b')])

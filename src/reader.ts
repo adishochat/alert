@@ -42,7 +42,8 @@ interface Deps {
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
-interface State { lastOkAt: number | null; failingSince: number | null; failures: number }
+interface State { lastOkAt: number | null; failingSince: number | null; failures: number; failedCatchUps: number }
+interface Fetched { posts: Post[]; failed?: { error: unknown } }   // failed: a catch-up that is kept although incomplete
 
 export class Reader {
   private deps: Deps
@@ -59,23 +60,29 @@ export class Reader {
     const stops = this.stops
     const state = this.state(source)
     let queued = false
+    let failed: Fetched['failed']
     try {
-      const posts = await this.fetchPosts(source, stops)
+      const fetched = await this.fetchPosts(source, stops)
       if (stops !== this.stops) return
-      queued = this.save(source, posts)
+      failed = fetched.failed
+      queued = this.save(source, fetched.posts)
     } catch (error) {
       if (stops !== this.stops) return
+      failed = { error }
+    }
+    if (failed) {
       state.failures++
       if (state.failingSince === null) {
         state.failingSince = this.deps.clock.now()
-        this.log('source failing', { source: source.id, error })
+        this.log('source failing', { source: source.id, error: failed.error })
       }
-      return
+    } else {
+      if (state.failingSince !== null) this.log('source recovered', { source: source.id })
+      state.lastOkAt = this.deps.clock.now()
+      state.failingSince = null
+      state.failures = 0
+      state.failedCatchUps = 0
     }
-    if (state.failingSince !== null) this.log('source recovered', { source: source.id })
-    state.lastOkAt = this.deps.clock.now()
-    state.failingSince = null
-    state.failures = 0
     if (queued) this.tellNew()
   }
 
@@ -114,12 +121,13 @@ export class Reader {
     }, wait))
   }
 
-  // All of a catch-up is fetched before any of it is stored: a failure halfway leaves the last seen id where it was.
-  private async fetchPosts(source: Source, stops: number): Promise<Post[]> {
+  // All of a catch-up is fetched before any of it is stored: a first failure halfway leaves the last seen id where it
+  // was. If it fails again, what did load is kept, so that older pages can't hold back the new posts for good.
+  private async fetchPosts(source: Source, stops: number): Promise<Fetched> {
     if (source.kind === 'rss') {
       const posts = parseRss(source.id, await this.deps.fetchText(source.url))
       if (!posts.length) throw new Error('No items in the feed')
-      return posts
+      return { posts }
     }
     const { store, clock } = this.deps
     const last = store.hasSource(source.id) ? store.lastPostId(source.id) : null
@@ -127,8 +135,14 @@ export class Reader {
     let url = source.url
     let before = Infinity
     for (let pages = 1; ; pages++) {
-      const page = parseTelegram(source.id, await this.deps.fetchText(url))
-      if (!page.ids.length) throw new Error('No posts on the page')
+      let page
+      try {
+        page = parseTelegram(source.id, await this.deps.fetchText(url))
+        if (!page.ids.length) throw new Error('No posts on the page')
+      } catch (error) {
+        if (pages === 1 || stops !== this.stops || ++this.state(source).failedCatchUps < 2) throw error
+        return { posts, failed: { error } }
+      }
       posts.unshift(...page.posts)               // older pages go first
       const oldest = Math.min(...page.ids)
       const done = last === null || pages === MAX_PAGES || oldest <= Number(last) || oldest >= before
@@ -139,7 +153,7 @@ export class Reader {
     }
     // Messages without any text, on every page, mean the markup changed.
     if (!posts.length) throw new Error('No text in any post')
-    return posts
+    return { posts }
   }
 
   // True when something new was queued.
@@ -155,16 +169,23 @@ export class Reader {
     return rows.some(row => row.queue && added.has(row.post))
   }
 
+  // onNew may be async, and a rejection nobody handles ends the process.
   private tellNew(): void {
-    try {
-      this.deps.onNew()
-    } catch (error) {
+    const worked = () => {
+      if (this.onNewFailing) this.log('onNew recovered')
+      this.onNewFailing = false
+    }
+    const failed = (error: unknown) => {
       if (!this.onNewFailing) this.log('onNew failing', { error })
       this.onNewFailing = true
-      return
     }
-    if (this.onNewFailing) this.log('onNew recovered')
-    this.onNewFailing = false
+    try {
+      const result: unknown = this.deps.onNew()
+      if (result instanceof Promise) result.then(worked, failed)
+      else worked()
+    } catch (error) {
+      failed(error)
+    }
   }
 
   private log(event: string, fields?: Record<string, unknown>): void {
@@ -177,7 +198,7 @@ export class Reader {
 
   private state(source: Source): State {
     let state = this.states.get(source.id)
-    if (!state) this.states.set(source.id, state = { lastOkAt: null, failingSince: null, failures: 0 })
+    if (!state) this.states.set(source.id, state = { lastOkAt: null, failingSince: null, failures: 0, failedCatchUps: 0 })
     return state
   }
 }
