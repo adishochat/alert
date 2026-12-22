@@ -54,6 +54,20 @@ test('each engine has its own queue, oldest first', () => {
   expect(ids(s.queued('gemini'))).toEqual(['2'])
 })
 
+test('unanswered: queued once, newer than the given time, and answered by nobody', () => {
+  const at = (id: string, minutes: number) => q('a', id, undefined, NOW - minutes * MINUTE)
+  s.addPosts([at('old', 30), at('failed', 20), at('waiting', 10), at('answered', 5), at('by words', 4), at('new', 0)], NOW)
+  s.addPosts([{ post: post('a', 'not queued', NOW), queue: false }, { post: post('b', 'answered', NOW), queue: true }], NOW)
+  s.leaveQueue('claude', [post('a', 'failed'), post('a', 'waiting')], 'failed')
+  s.leaveQueue('gemini', [post('a', 'failed')], 'expired')
+  s.logAnswer(answer(post('a', 'answered'), { kind: null }))
+  s.logAnswer(answer(post('a', 'by words'), { by: 'words' }))
+  expect(s.unanswered(NOW - 30 * MINUTE).map(({ post, queuedFor }) => [post.source, post.id, queuedFor])).toEqual([
+    ['a', 'failed', []], ['a', 'waiting', ['gemini']], ['a', 'new', ['claude', 'gemini']], ['b', 'answered', ['claude', 'gemini']],
+  ])
+  expect(s.unanswered(NOW - 1)[0]!.post).toEqual(at('new', 0).post)
+})
+
 test('lastPostId compares numbers', () => {
   expect(s.lastPostId('a')).toBeNull()
   s.addPosts([q('a', 'https://x/999'), q('a', '12x'), q('a', '')], 0)

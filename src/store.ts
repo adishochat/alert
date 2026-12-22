@@ -151,6 +151,14 @@ export class Store {
     })
   }
 
+  // Posts after `since` that were queued and that nobody has answered, neither an engine nor the words. Oldest first.
+  unanswered(since: number): { post: Post; queuedFor: EngineName[] }[] {
+    return this.all(
+      `SELECT * FROM posts p WHERE passed = 1 AND at > ?
+       AND NOT EXISTS (SELECT 1 FROM answers a WHERE a.source = p.source AND a.postId = p.id) ORDER BY at, rowid`, since)
+      .map(row => ({ post: toPost(row), queuedFor: (['claude', 'gemini'] as const).filter(engine => row[engine] === 'queued') }))
+  }
+
   background(since: number, except: Post[]): Post[] {
     const skipped = new Set(except.map(p => JSON.stringify([p.source, p.id])))
     return this.all('SELECT * FROM posts WHERE passed = 1 AND at >= ? ORDER BY at DESC, rowid DESC', since)

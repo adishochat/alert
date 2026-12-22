@@ -10,3 +10,27 @@ const israel = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', ho
 export function hhmm(at: number): string {
   return israel.format(at)
 }
+
+const israelNow = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Jerusalem', hourCycle: 'h23',
+  year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+})
+
+// Israel's date and time at this moment, as if they were UTC.
+function asUtc(at: number): number {
+  const part = Object.fromEntries(israelNow.formatToParts(at).map(({ type, value }) => [type, Number(value)]))
+  return Date.UTC(part.year!, part.month! - 1, part.day, part.hour, part.minute, part.second)
+}
+
+function midnight(at: number): number {
+  const ahead = (moment: number) => asUtc(moment) - Math.floor(moment / 1000) * 1000
+  const start = asUtc(at) - asUtc(at) % (24 * HOUR)
+  // Asked again at the start of the day, because the clock may have changed since.
+  return start - ahead(start - ahead(at))
+}
+
+// The day in Israel that holds this moment. It lasts 23 or 25 hours when the clock changes.
+export function israelDay(at: number): { start: number; end: number } {
+  const start = midnight(at)
+  return { start, end: midnight(start + 26 * HOUR) }
+}

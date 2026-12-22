@@ -174,9 +174,9 @@ export function readHits(raw: unknown, posts: Post[]): { hits: Hit[]; dropped: s
 }
 
 // Format characters, such as the direction marks, go first: \s would turn one of them into a space.
-function oneLine(title: string): string {
-  const clean = title.replace(/[\p{Cf}\p{Cs}]/gu, '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '')
-  return cut(clean.replace(/ +/g, ' ').trim(), TITLE_CUT).trimEnd()
+export function oneLine(text: string, length = TITLE_CUT): string {
+  const clean = text.replace(/[\p{Cf}\p{Cs}]/gu, '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '')
+  return cut(clean.replace(/ +/g, ' ').trim(), length).trimEnd()
 }
 
 // Anything else counts as an object with no fields.
