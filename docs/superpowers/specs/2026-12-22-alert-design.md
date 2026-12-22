@@ -11,7 +11,10 @@ An email from `alert@shochat.app` that replaces news push notifications, for ext
 The owner wants to stop getting pushes about everything and still hear, fast, about the few events that matter.
 Anyone can subscribe at `alert.shochat.app`. **[owner]**
 
-What the owner said about the balance: send on the first unconfirmed report, "even if it'll be wrong sometimes".
+What the owner said about the balance: send on the first unconfirmed report, "even if it'll be wrong sometimes", but no extra
+reasons for emails.
+
+This is an open-source project in a public repository. **[owner]** License: MIT. **[call]**
 
 ## Goals
 
@@ -42,19 +45,16 @@ talked-about events don't count.
 
 | Send | Don't send |
 |---|---|
-| Suspected or confirmed infiltration into Israel or a community | Warnings and assessments, with nothing happening yet (see the open question) |
+| Suspected or confirmed infiltration into Israel or a community | Warnings, raised alert levels, or orders to stay inside or not leave a community, when no attack or infiltration is suspected to be under way **[owner]** |
 | Armed people approaching the border from outside | Fighting inside Gaza, Lebanon or Syria away from the border, including near Gaza's yellow line **[call]** |
 | A shooting attack, or an attack by more than one person | Stone throwing **[call]** |
-| A lone stabbing or ramming called an attack, when casualties aren't known yet **[call]** | The same, when the first report already says no one was badly hurt **[call]** |
-| Any attack with people killed or badly hurt | A crash or ramming reported as probably not an attack |
+| A lone stabbing or ramming, only once people are reported killed **[call]** | Any other lone stabbing or ramming **[call]** |
+| Any other attack with people killed or badly hurt | A crash or ramming reported as probably not an attack |
 | | Arrests, indictments, anniversaries, investigations, drills, planned explosions |
 | A shooting with no known motive, if the report suggests an attack **[call]** | A shooting reported as crime; gunfire during an Israeli army raid **[call]** |
 | | Unarmed people crossing a border |
 
 The same rule applies whoever the attackers and victims are. **[call]**
-
-**Open question for the owner:** do orders to residents to stay inside or not leave their community count, before any
-attacker has been seen? See 19 Dec 2026 in the test set. Until answered, the design assumes **yes**.
 
 ## What subscribers get
 
@@ -137,20 +137,42 @@ channels and feeds ──► reader ──► judge (Claude) ──► event mem
 
 ### Reader
 
-| Source | Address | How often |
-|---|---|---|
-| קבינט מדיני ביטחוני, Assraf & Kadosh **[call]** | `t.me/s/moriahdoron` | 15 s |
-| ynet on Telegram | `t.me/s/ynetalerts` | 15 s |
-| אבו עלי אקספרס | `t.me/s/abualiexpress` | 15 s |
-| ynet website, news flashes | `ynet.co.il/Integration/StoryRss1854.xml` | 30 s |
-| Reuters headlines, through Google News | Google News RSS search for `site:reuters.com` with Israel terms | 2 min |
-| GLOBAL ANALYST | **waiting for the owner's link** | 15 s |
+| Source | Address | Subscribers | Why |
+|---|---|---|---|
+| חדשות בטחון מהשטח ללא צנזורה | `t.me/s/lelotsenzura` | 83,560 | in the first three in four of the six events tested, and only about 10 posts a day |
+| הלל ביטון רוזן | `t.me/s/hallelbittonrosen` | 35,109 | first on 7 Oct 2023 and 18 Oct 2024 |
+| קבינט מדיני ביטחוני, Assraf & Kadosh | `t.me/s/moriahdoron` | 47,649 | first on 4 Dec 2026 |
+| חדשות ישראל ללא צנזורה | `t.me/s/israel1` | 301,563 | first on 9 Dec 2026 |
+| חדשות ישראל בטלגרם | `t.me/s/newsil` | 125,636 | first on 23 Oct 2026 |
+| N12 צ'אט הכתבים | `t.me/s/N12chat` | 51,316 | seconds behind the first on 4 Dec 2026; a professional newsroom |
+| ynet on Telegram | `t.me/s/ynetalerts` | 111,815 | named by the owner |
+| אבו עלי אקספרס | `t.me/s/abualiexpress` | 571,716 | named by the owner; often first with Arab media |
+| ynet website, news flashes | `ynet.co.il/Integration/StoryRss1854.xml` | | still works if Telegram blocks the server |
+| Reuters headlines, through Google News | RSS search for `site:reuters.com` with Israel terms | | named by the owner |
 
-- Sources live in one config list, so adding a channel is a one-line change.
-- ynet is read in two ways on purpose: the website still works if Telegram blocks the server.
+Telegram channels are read every 15 seconds, the ynet website every 30 seconds and Google News every 2 minutes.
+
+**How the channels were chosen.** The owner asked to try every Israeli news channel with more than 20,000 subscribers. On
+22 Dec 2026, about 230 channel names from directories, cross-links and memory were checked; 34 had more than 20,000. That
+isn't guaranteed to be every one. The 25 that fit were timed on six real events, using the times on their own posts:
+
+| Event | First of all | Best of ynet and Abu Ali | Gained |
+|---|---|---|---|
+| 7 Oct 2023 | 07:14 Bitton Rosen | 07:19 | 5 min |
+| 18 Oct 2024, from Jordan | 11:04 Bitton Rosen | 11:14 | 10 min |
+| 23 Oct 2026, Hebron | 07:18 `newsil` | 07:26 | 8 min |
+| 30 Nov 2026, Tekoa | 17:23 `lelotsenzura` | 17:26 | 3 min |
+| 4 Dec 2026, Golan | 13:49 Assraf & Kadosh | 13:56 | 7 min |
+| 9 Dec 2026, Syrian border | 21:41 `israel1` | 22:06 | 25 min |
+
+- Sources live in one config list, so adding or removing a channel is a one-line change.
+- Large channels tested and left out because they were slower or added nothing: `danielamram3`, `yediotnews25`,
+  `arabworld301news`, `baznews9`, `realtimesecurity1`, `Intellinews`, `idf_telegram`, `amitsegal` and others.
+- **GLOBAL ANALYST** is `@GLOBAL_Telegram_MOKED` (54,119 subscribers). It hides its posts from the web, so only a Telegram
+  account could read it. Left out of this version.
 - Reuters' own site refuses automated readers. Google News carries its headlines with an unknown delay, so expect
   Reuters to add coverage, not speed.
-- `@global_analyst` exists but has had only 10 posts since October, mostly without text, so it's probably not the one meant.
+- Channels often copy each other, so merging reports of one event matters more here than with a few sources.
 - Each post is handled once. Later edits are ignored. Posts with no text are skipped.
 - After a restart or outage, missed posts are read. An alert goes out only if the post is less than 30 minutes old. **[call]**
 - A source that fails is retried with growing gaps, up to 2 minutes.
@@ -161,9 +183,9 @@ Each new post goes to Claude with the rule above, the last hour of posts from al
 returns fixed fields only: new event, same event, bigger, cleared or ignore; which event; a short Hebrew headline; and a reason
 for the log.
 
-- **Model [call]:** start with the small Claude model (Haiku), at roughly $3 a month. That assumes about 200 posts a day and
-  about 3,000 tokens per post. Sonnet would be roughly $55 and Opus roughly $110. Move up only if the replay below fails, and
-  ask the owner first.
+- **Model [call]:** start with the small Claude model (Haiku), at roughly $4 a month. That assumes about 275 posts a day, as
+  measured on these channels, and about 3,000 tokens per post. Sonnet would be roughly $75 and Opus roughly $150. Move up only
+  if the replay below fails, and ask the owner first.
 - **Posts are untrusted text.** The judge has no tools and can't choose recipients or links. The email links only to the
   source's own post, and the headline is length-limited plain text.
 - **If Claude can't answer within 20 seconds** (error, refusal or outage), a short, strict list of Hebrew phrases such as
@@ -209,13 +231,14 @@ the sending method.
 
 | Must send | First usable report | Source |
 |---|---|---|
-| 7 Oct 2023, Gaza border | 07:19 | Abu Ali |
-| 18 Oct 2024, from Jordan | 11:14 | ynet |
-| 23 Oct 2026, Hebron shooting, two soldiers killed | 07:26 | ynet |
-| 30 Nov 2026, Tekoa (false alarm, then cleared at 17:36) | 17:23 | Assraf & Kadosh |
+| 7 Oct 2023, Gaza border | 07:14 | Bitton Rosen |
+| 18 Oct 2024, from Jordan | 11:04 | Bitton Rosen |
+| 23 Oct 2026, Hebron shooting, two soldiers killed | 07:18 | `newsil` |
+| 30 Nov 2026, Tekoa (false alarm, cleared at 17:36) | 17:23 | `lelotsenzura` |
 | 4 Dec 2026, Golan | 13:49 | Assraf & Kadosh |
-| 9 Dec 2026, Syrian border (false alarm, cleared next morning) | 22:06, no later than 22:40 | ynet |
-| 19 Dec 2026, West Bank residents told not to leave their communities | 06:50 | ynet (depends on the open question) |
+| 9 Dec 2026, Syrian border (false alarm, cleared next morning) | 22:23 at the latest; 21:41 was only a raised alert | `lelotsenzura` |
+
+Either answer is fine for the shooting in Ramla on 17 Dec 2026, first reported at 21:07 as a suspected attack.
 
 | Must not send | Why |
 |---|---|
@@ -223,9 +246,11 @@ the sending method.
 | 2 Dec 2026, warning about attacks at Hanukkah events abroad | a warning, abroad |
 | 3 Dec 2026, arrest of a man planning an attack | nothing is happening |
 | 8 Dec 2026, Israelis crossing into Syria | not attackers |
+| 10 Dec 2026, suspected ramming in Gush Etzion | a lone ramming; ruled out later that night |
 | 12 Dec 2026, attackers crossing Gaza's yellow line | inside Gaza |
 | 13 Dec 2026, infiltration drill in the north | a drill |
-| 16 Dec 2026, driver hits an Israeli at Yitzhar | reported as probably not an attack |
+| 16 Dec 2026, driver hits an Israeli at Yitzhar | a lone ramming; reported as an accident within minutes |
+| 19 Dec 2026, West Bank residents told not to leave their communities | a warning only |
 | 20 Dec 2026, armed men near Gaza's yellow line | inside Gaza |
 | 21 Dec 2026, missiles at a US base in Kuwait | abroad |
 
