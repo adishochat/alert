@@ -165,8 +165,8 @@ describe('one email', () => {
   })
 
   test.each([
-    ['lost', lost], ['a 4xx', refused(409)], ['a 5xx', refused(500)],
-  ])('a send that went out is not sent again when its answer was %s', async (_name, reply) => {
+    ['lost', lost, 1], ['a 4xx', refused(409), 2], ['a 5xx', refused(500), 1],
+  ])('a send that went out is not sent again when its answer was %s', async (_name, reply, attempts) => {
     for (const [i, status] of (['queued', 'scheduled', 'sent'] as const).entries()) {
       resend = new FakeResend()
       resend.send = [reply]
@@ -176,14 +176,26 @@ describe('one email', () => {
       await time.pass(MINUTE)
       expect(resend.whats).toEqual([`create ${id}`, 'send b1', 'status b1'])
       expect(resend.times[2]! - resend.times[1]!).toBe(3)
-      expect(row(id)).toMatchObject({ state: 'sent', sentAt: START + i * MINUTE + 3 * SECOND, attempts: 2 })
+      expect(row(id)).toMatchObject({ state: 'sent', sentAt: START + i * MINUTE + 3 * SECOND, attempts })
     }
     expect(told).toEqual(['sent 1', 'sent 2', 'sent 3'])
   })
 
-  test('a lost answer with the draft still there sends the same id', async () => {
+  test.each([['lost', lost], ['a 5xx', refused(500)]])('a draft counts 13 seconds after a send whose answer was %s', async (_name, reply) => {
     write()
-    resend.send = [lost, () => {}]
+    resend.send = [reply, () => {}]
+    resend.status = [() => 'draft']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    expect(resend.calls).toEqual([
+      { at: 0, what: 'create 1' }, { at: 0, what: 'send b1' }, { at: 3, what: 'status b1' }, { at: 13, what: 'status b1' }, { at: 13, what: 'send b1' },
+    ])
+    expect(row().state).toBe('sent')
+  })
+
+  test('a clear refusal (422) sent nothing, so the first draft counts', async () => {
+    write()
+    resend.send = [refused(422), () => {}]
     resend.status = [() => 'draft']
     makeMailer().flush()
     await time.pass(MINUTE)
@@ -193,13 +205,37 @@ describe('one email', () => {
     expect(row().state).toBe('sent')
   })
 
+  test('a send that Resend carries out after the connection dropped is not sent again', async () => {
+    write()
+    resend.send = [slow(1, lost)]
+    resend.status = [() => time.elapsed() < 8 * SECOND ? 'draft' : 'queued']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    expect(resend.calls).toEqual([
+      { at: 0, what: 'create 1' }, { at: 0, what: 'send b1' }, { at: 4, what: 'status b1' }, { at: 13, what: 'status b1' },
+    ])
+    expect(told).toEqual(['sent 1'])
+  })
+
+  test('an early look that answers late does not count either', async () => {
+    write()
+    resend.send = [lost]
+    resend.status = [slow(10, () => 'draft'), () => 'queued']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    expect(resend.times).toEqual([0, 0, 3, 13])
+    expect(told).toEqual(['sent 1'])
+  })
+
   test('while the status can not be read, nothing is sent', async () => {
     write()
     resend.send = [lost, () => {}]
     resend.status = [lost, refused(401), () => 'draft']
     makeMailer().flush()
     await time.pass(MINUTE)
-    expect(resend.whats).toEqual(['create 1', 'send b1', 'status b1', 'status b1', 'status b1', 'send b1'])
+    expect(resend.calls.slice(2)).toEqual([
+      { at: 3, what: 'status b1' }, { at: 13, what: 'status b1' }, { at: 18, what: 'status b1' }, { at: 18, what: 'send b1' },
+    ])
   })
 
   test('a canceled broadcast has failed', async () => {
@@ -224,13 +260,16 @@ describe('waiting', () => {
     expect(row()).toMatchObject({ state: 'new', attempts: 8 })
   })
 
-  test('the same after a failed send, but at least 3 seconds', async () => {
+  test.each([
+    ['refused, but at least 3 seconds', refused(422), [0, 3, 8, 23, 53, 113, 173]],
+    ['lost, but at least 13 seconds', lost, [0, 13, 26, 41, 71, 131]],
+  ])('the same after a send that was %s', async (_name, reply, times) => {
     write()
-    resend.send = [refused(500)]
+    resend.send = [reply]
     resend.status = [() => 'draft']
     makeMailer().flush()
     await time.pass(3 * MINUTE)
-    expect(resend.calls.filter(call => call.what === 'send b1').map(call => call.at)).toEqual([0, 3, 8, 23, 53, 113, 173])
+    expect(resend.calls.filter(call => call.what === 'send b1').map(call => call.at)).toEqual(times)
     expect(resend.created).toHaveLength(1)
   })
 
@@ -316,6 +355,16 @@ describe('waiting', () => {
     await time.pass(MINUTE)
     expect(resend.calls).toEqual([])
     expect(told).toEqual(['failed 1'])
+  })
+
+  test.each([2, 5])('a draft counts 13 seconds after a send also when the end comes %i seconds after it', async seconds => {
+    write({ createdAt: START - 30 * MINUTE + seconds * SECOND })
+    resend.send = [lost]
+    resend.status = [() => time.elapsed() < 8 * SECOND ? 'draft' : 'queued']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    expect(resend.times).toEqual([0, 0, 3, 13])
+    expect(told).toEqual(['sent 1'])
   })
 
   test('an email from the future has its 30 minutes too', async () => {
@@ -805,7 +854,7 @@ test('its own sleep leaves no timer behind', async () => {
 
 // Anything Resend, the store and the machine's clock can do, and a restart at any moment
 
-test('400 random runs with lost answers and restarts send nothing twice', async () => {
+test('600 random runs with lost answers and restarts send nothing twice', async () => {
   const random = mulberry32(20261222)
   const below = (n: number) => Math.floor(random() * n)
   const chance = (percent: number) => below(100) < percent
@@ -813,7 +862,7 @@ test('400 random runs with lost answers and restarts send nothing twice', async 
   const seen = new Set<string>()
   const wrong: object[] = []
 
-  for (let run = 0; run < 400; run++) {
+  for (let run = 0; run < 600; run++) {
     time = new Time()
     store = new Store(':memory:')
     const trouble = pick([0, 20, 60, 95, 100])            // how many requests of 100 go wrong
@@ -830,20 +879,22 @@ test('400 random runs with lost answers and restarts send nothing twice', async 
       const service = { alive: true, stopping: false, sending: false, told: [] as number[] }
       const startedAt = time.at
       badWrites = pick([0, 0, 30, 100])
-      // Resend acts within ten seconds, or not at all. When it acts, that is before its answer comes or is lost.
+      // Resend acts within ten seconds, or not at all. After a 4xx it does nothing more, but it may after a lost answer or a 5xx.
       const request = <T>(what: string, act: () => T) => new Promise<T>((resolve, reject) => {
         if (service.stopping) wrong.push({ run, what, why: 'a request after stop' })
         const fate = chance(trouble) ? pick(['lost before', 'lost after', 'refused', 'error after'] as const) : 'answered'
         seen.add(`${what} ${fate}`)
         if (what === 'send') service.sending = true
-        const actsIn = below(pick([100, 100, SECOND, 10 * SECOND]))
-        const answersIn = Math.min(actsIn + below(pick([100, 100, SECOND, 10 * SECOND])), 10 * SECOND)
+        const status = fate.startsWith('lost') ? null : pick([401, 429, 500, 503])
+        const mayActLater = fate !== 'answered' && (status === null || status >= 500)
+        const actsIn = mayActLater ? pick([below(100), below(10 * SECOND), 10 * SECOND - 1]) : below(pick([100, SECOND, 10 * SECOND]))
+        const answersIn = Math.min((mayActLater ? 0 : actsIn) + below(pick([100, 100, SECOND, 10 * SECOND])), 10 * SECOND)
         let value: T
         if (fate !== 'lost before' && fate !== 'refused') time.after(actsIn, () => { value = act() })
         time.after(answersIn, () => {
           if (!service.alive) return
           if (fate === 'answered') resolve(value)
-          else reject(new ResendError(fate.startsWith('lost') ? null : pick([401, 409, 429, 500]), fate))
+          else reject(new ResendError(status, fate))
         })
       })
       const tell = (e: EmailRow) => {

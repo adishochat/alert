@@ -1,15 +1,15 @@
 // Sends the stored emails, each as one broadcast. Resend has no idempotency keys for broadcasts, so the id of the draft is
 // saved before anyone is asked to send it, and from then on its status is read before every further try.
 import { MINUTE, type Clock } from './clock.ts'
-import { TIMEOUT_MS, type BroadcastStatus, type Resend } from './resend.ts'
+import { ResendError, TIMEOUT_MS, type BroadcastStatus, type Resend } from './resend.ts'
 import type { Settings } from './settings.ts'
 import type { EmailRow, Store } from './store.ts'
 
 const WAITS_MS = [2_000, 5_000, 15_000, 30_000]            // between tries, then a minute
 // How long Resend gets until a send shows in the broadcast's status.
 const SETTLE_MS = 3_000
-// The same for a send that may have been under way when the process ended.
-const RESTART_SETTLE_MS = TIMEOUT_MS + SETTLE_MS
+// The same, counted from when the send was asked: Resend may still carry it out after its answer was lost.
+const UNSURE_MS = TIMEOUT_MS + SETTLE_MS
 const GIVE_UP_AFTER_MS = 30 * MINUTE
 const MORE_LOOKS = 5                                      // after that, a minute apart, while the status can't be read
 const STORE_PAUSE_MS = 5_000
@@ -31,6 +31,7 @@ interface Turn {
   next: number                                             // when it's due; -Infinity if it was never tried
   failures: number
   moreLooks: number
+  unsureUntil: number                                      // until then, a draft may still go out by itself
   draftId?: string
   end?: Pick<EmailRow, 'state' | 'sentAt'>
 }
@@ -97,9 +98,11 @@ export class Mailer {
 
   private newTurn({ broadcastId, attempts, createdAt }: EmailRow): Turn {
     const now = this.elapsed(), age = Math.max(0, this.deps.clock.now() - createdAt)
+    // The send of a draft found at start may have been under way when the process ended.
+    const unsureUntil = now + UNSURE_MS
     return {
-      deadline: now + GIVE_UP_AFTER_MS - age, failures: 0, moreLooks: MORE_LOOKS,
-      next: broadcastId ? now + RESTART_SETTLE_MS : attempts ? now : -Infinity,
+      deadline: now + GIVE_UP_AFTER_MS - age, failures: 0, moreLooks: MORE_LOOKS, unsureUntil,
+      next: broadcastId ? unsureUntil : attempts ? now : -Infinity,
     }
   }
 
@@ -107,7 +110,7 @@ export class Mailer {
     const isLate = this.elapsed() >= turn.deadline
     try {
       if (!turn.end) {
-        const state = this.resend && isLate ? await this.lastLook(this.resend, email, turn) : await this.attempt(email, turn)
+        const state = await this.attempt(email, turn, isLate)
         if (!state) return
         // Kept until it's saved. Whatever the store does, nothing more is asked or told about this email.
         turn.end = { state, sentAt: state === 'sent' ? this.deps.clock.now() : null }
@@ -124,9 +127,11 @@ export class Mailer {
     }
   }
 
-  // One try. Returns how the email ended, or undefined when the mailer was stopped on the way. An error means another try.
-  private async attempt(email: EmailRow, turn: Turn): Promise<'sent' | 'failed' | undefined> {
+  // Returns how the email ended, or undefined if it's too early to say or the mailer was stopped. An error means another try.
+  private async attempt(email: EmailRow, turn: Turn, isLate: boolean): Promise<'sent' | 'failed' | undefined> {
     const { resend, deps: { settings } } = this
+    if (resend && email.broadcastId && this.elapsed() < turn.unsureUntil) return this.earlyLook(resend, email.broadcastId, turn)
+    if (resend && isLate) return this.lastLook(resend, email, turn)
     try {
       this.save(email, { attempts: email.attempts + 1 })
     } catch (error) {
@@ -149,8 +154,21 @@ export class Mailer {
       this.save(email, { state: 'drafted', broadcastId: turn.draftId })
     }
     if (this.stopped) return undefined
-    await resend.sendBroadcast(email.broadcastId!)
-    return 'sent'
+    turn.unsureUntil = this.elapsed() + UNSURE_MS
+    try {
+      await resend.sendBroadcast(email.broadcastId!)
+      return 'sent'
+    } catch (error) {
+      // After a clear refusal, nothing goes out any more.
+      if (error instanceof ResendError && error.status !== null && error.status < 500) turn.unsureUntil = this.elapsed()
+      throw error
+    }
+  }
+
+  // Shows only whether the broadcast went out. If not, or if the status can't be read, the send may still be under way.
+  private async earlyLook(resend: Resend, broadcastId: string, turn: Turn): Promise<'sent' | 'failed' | undefined> {
+    turn.next = turn.unsureUntil
+    return endOf(await resend.broadcastStatus(broadcastId).catch(() => 'draft' as const))
   }
 
   // Too late to send, but a broadcast may have gone out with every answer about it lost.
