@@ -1,11 +1,13 @@
 // One call to Gemini, through an MCP server. Its address holds a password, so every error is made of fixed
 // words and a status number: nothing that fetch or the server said is ever passed on.
+import { setImmediate } from 'node:timers/promises'
 import { systemClock, type Clock } from './clock.ts'
 import { EngineError, type CallResult, type Engine, type JudgeConfig } from './judge.ts'
 import type { EngineErrorReason } from './store.ts'
 
 const REPLY_LIMIT = 1024 * 1024
 const RETRY_BEFORE_MS = 20_000
+const PIECES_PER_TURN = 64
 
 export function makeGemini(o: {
   url: string; config: JudgeConfig['gemini']; prompt: string; fetchImpl?: typeof fetch; clock?: Clock
@@ -95,18 +97,30 @@ function whole<T>(read: (text: string) => T): Collect<T> {
 
 // The server may leave the stream open after the answer, so each event is read as soon as it ends.
 function eventWithId1(): Collect<unknown> {
-  let rest = ''
+  // The event not yet ended, in pieces: joining them for every piece would take quadratic time.
+  let held: string[] = [], tail = ''
   return (piece, done) => {
-    const events = (rest + piece).split(/\r\n\r\n|\n\n|\r\r/)
-    rest = done ? '' : events.pop()!
+    // An empty line can have begun in the last 3 characters.
+    const seam = tail + piece
+    held.push(piece)
+    tail = seam.slice(-3)
+    if (!done && !EMPTY_LINE.test(seam)) return
+    const events = held.join('').split(EMPTY_LINE)
+    const rest = done ? '' : events.pop()!
+    held = [rest]
+    tail = rest.slice(-3)
     for (const event of events) {
       const data = event.split(/\r\n|\r|\n/).filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).replace(/^ /, '')).join('\n')
       const message = parse(data)
-      if (asObject(message).id === 1) return message
+      // The server's own requests are numbered too, so an id alone doesn't make a reply.
+      const { id, result, error } = asObject(message)
+      if (id === 1 && (result !== undefined || error !== undefined)) return message
     }
   }
 }
+
+const EMPTY_LINE = /\r\n\r\n|\n\n|\r\r/
 
 async function readReply<T>(response: Response, signal: AbortSignal, collect: Collect<T>): Promise<T | undefined> {
   const reader = response.body?.getReader()
@@ -116,7 +130,9 @@ async function readReply<T>(response: Response, signal: AbortSignal, collect: Co
   try {
     const decoder = new TextDecoder()
     let length = 0
-    for (;;) {
+    for (let pieces = 1; ; pieces++) {
+      // Pieces that are already there arrive without a pause, in which no timer can fire.
+      if (pieces % PIECES_PER_TURN === 0) await setImmediate()
       const { done, value } = await reader.read()
       length += value?.length ?? 0
       if (length > REPLY_LIMIT) throw new EngineError('bad_answer', 'Gemini sent too much')
@@ -150,38 +166,72 @@ function reasonOfStatus(status: number): EngineErrorReason | undefined {
 
 // For the text of an error only: the news itself may use these words.
 function reasonIn(text: string): EngineErrorReason | undefined {
-  if (/rate limit|quota/i.test(text) || text.includes('RESOURCE_EXHAUSTED')) return 'limit'
-  if (/high demand|overloaded/i.test(text) || text.includes('UNAVAILABLE')) return 'busy'
+  if (/rate limit|quota|\b429\b/i.test(text) || text.includes('RESOURCE_EXHAUSTED')) return 'limit'
+  if (/high demand|overloaded|\b503\b/i.test(text) || text.includes('UNAVAILABLE')) return 'busy'
 }
 
 // The answer
 
-// The first complete object or list in the text. A bare list is taken as the hits.
+// How an answer begins: {"hits" or [{". One that is broken or cut off stops the search, so that a part
+// of it can't pass for the whole.
+const ANSWER_START = /\{\s*"hits"|\[\s*\{\s*"/y
+
+// The first object with a list of hits, or the first list that is empty or of objects, which is taken as
+// the hits. Anything else in the text is passed over, and no part of it is read twice.
 function firstJson(text: string): unknown {
-  for (let start = 0; start < text.length; start++) {
-    if (text[start] !== '{' && text[start] !== '[') continue
-    const end = closing(text, start)
-    // Cut off: what is complete inside it is only a part of the answer.
-    if (end === undefined) break
-    const value = parse(text.slice(start, end + 1))
-    if (value !== undefined) return Array.isArray(value) ? { hits: value } : value
+  let start = 0
+  while (start < text.length) {
+    if (text[start] !== '{' && text[start] !== '[') {
+      start++
+      continue
+    }
+    const { end, complete } = scan(text, start)
+    const value = complete ? parse(text.slice(start, end)) : undefined
+    if (Array.isArray(value)) {
+      if (value.every(isObject)) return { hits: value }
+    } else if (Array.isArray(asObject(value).hits)) return value
+    ANSWER_START.lastIndex = start
+    if (value === undefined && ANSWER_START.test(text)) break
     start = end
   }
   throw new EngineError('bad_answer', 'the answer from Gemini has no complete JSON')
 }
 
-// Where the bracket at `start` is closed, not counting the ones inside strings.
-function closing(text: string, start: number): number | undefined {
-  let depth = 0, inString = false
-  for (let i = start; i < text.length; i++) {
-    const char = text[i]
-    if (inString) {
-      if (char === '\\') i++
-      else if (char === '"') inString = false
-    } else if (char === '"') inString = true
-    else if (char === '{' || char === '[') depth++
-    else if ((char === '}' || char === ']') && --depth === 0) return i
+// Space, then a mark, a string with its closing quote if it has one, or another value.
+const TOKEN = /\s*(?:([{}[\]:,])|("[^"\\\x00-\x1f]*(?:\\.[^"\\\x00-\x1f]*)*("?))|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/y
+
+// Follows the JSON that begins with the bracket at `start`, to where it ends or stops being JSON.
+function scan(text: string, start: number): { end: number; complete: boolean } {
+  const closers: string[] = []
+  // 'first' is just after an opening bracket, where it may close at once.
+  let expect: 'value' | 'first' | 'key' | 'colon' | 'next' = 'value'
+  let end = start
+  for (;;) {
+    TOKEN.lastIndex = end
+    const match = TOKEN.exec(text)
+    if (!match) break
+    const [, mark, string, quote] = match
+    const inObject = closers.at(-1) === '}'
+    const wantsKey: boolean = expect === 'key' || (expect === 'first' && inObject)
+    const wantsValue: boolean = expect === 'value' || (expect === 'first' && !inObject)
+    if (string !== undefined && !quote) return { end: TOKEN.lastIndex, complete: false }
+    if (mark === '{' || mark === '[') {
+      if (!wantsValue) break
+      closers.push(mark === '{' ? '}' : ']')
+      expect = 'first'
+    } else if (mark === '}' || mark === ']') {
+      if (mark !== closers.pop() || (expect !== 'next' && expect !== 'first')) break
+      if (!closers.length) return { end: TOKEN.lastIndex, complete: true }
+      expect = 'next'
+    } else if (mark) {
+      if (expect !== (mark === ':' ? 'colon' : 'next')) break
+      expect = mark === ',' && inObject ? 'key' : 'value'
+    } else if (wantsKey && string) expect = 'colon'
+    else if (wantsValue) expect = 'next'
+    else break
+    end = TOKEN.lastIndex
   }
+  return { end, complete: false }
 }
 
 function parse(text: string): unknown {
@@ -192,7 +242,9 @@ function parse(text: string): unknown {
   }
 }
 
+const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+
 // Anything else counts as an object with no fields.
 function asObject(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
+  return isObject(value) ? value as Record<string, unknown> : {}
 }

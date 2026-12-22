@@ -106,6 +106,22 @@ describe('reading the answer', () => {
     expect((await gemini([said(text)]).ask()).raw).toEqual({ hits: [hit] })
   })
 
+  const answer = JSON.stringify({ hits: [hit] })
+  test.each([
+    ['a number in brackets', `See [1] and [2, 3]. ${answer}`],
+    ['a word in braces', `The {title} and [{title}]: ${answer}`],
+    ['a lone quote in brackets', `[the 5" pipe] ${answer}`],
+    ['a lone quote in brackets, on its own line', `[the 5" pipe]\n${answer}`],
+    ['objects and lists that are no answer', `{} {"note":[]} {"hits":1} [[]] [null] ${answer}`],
+    ['an unfinished bracket', `{ and [ then ${answer}`],
+  ])('the answer is found after %s', async (_name, text) => {
+    expect((await gemini([said(text)]).ask()).raw).toEqual({ hits: [hit] })
+  })
+
+  test('an empty list is an answer', async () => {
+    expect((await gemini([said('[1] then []\n\n(model: m)')]).ask()).raw).toEqual({ hits: [] })
+  })
+
   test('words about errors in a good answer do not count', async () => {
     const raw = { hits: [{ title: 'rate limit, quota, UNAVAILABLE, high demand' }] }
     expect((await gemini([said(JSON.stringify(raw))]).ask()).raw).toEqual(raw)
@@ -116,7 +132,23 @@ describe('reading the answer', () => {
     ['nothing but brackets in the words', '[Gemini stopped early: MAX_TOKENS]'],
     ['an answer cut off after a whole entry', '{"hits":[{"id":0},{"id":1,"ti\n\n(model: m)\n[Gemini stopped early: MAX_TOKENS]'],
     ['an answer cut off inside a list', '[{"id":0},\n\n(model: m)'],
+    ['an answer cut off after an empty list', '{"hits":[{"id":0,"tags":[]},\n\n(model: m)'],
+    ['an answer broken by a quote, with a list in a later title', '{"hits":[{"title":"צה"ל"},{"title":"[]"}]}'],
+    ['a broken bare list', '[{"title":"צה"ל"},{"title":"[]"}]'],
+    ['an answer with an escape that JSON has not', '{"hits":[{"title":"\\q []"}]}'],
+    ['only a number in brackets', 'See [1].'],
   ])('%s → bad_answer', async (_name, text) => {
+    expect((await failure(gemini([said(text)]).ask())).reason).toBe('bad_answer')
+  })
+})
+
+// Old readers that looked again at what they had already read took seconds here.
+describe('a long text is read once', () => {
+  test.each([
+    ['open brackets', '['.repeat(500_000)],
+    ['quotes that never close', '["\\'.repeat(100_000)],
+    ['brackets and words', '[a {b '.repeat(80_000)],
+  ])('%s', { timeout: 2000 }, async (_name, text) => {
     expect((await failure(gemini([said(text)]).ask())).reason).toBe('bad_answer')
   })
 })
@@ -141,6 +173,21 @@ describe('an event stream', () => {
     expect(cancel).toHaveBeenCalled()
   })
 
+  test('a request numbered 1 is not the answer', async () => {
+    const ping = event({ jsonrpc: '2.0', id: 1, method: 'ping' })
+    expect((await gemini([stream([ping, answer])]).ask()).raw).toEqual({ hits: [{ title: 'שלום' }] })
+  })
+
+  test('an error with id 1 is the answer', async () => {
+    const error = event({ jsonrpc: '2.0', id: 1, error: { code: -1, message: 'quota' } })
+    expect((await failure(gemini([stream([error], { end: false })]).ask())).reason).toBe('limit')
+  })
+
+  test('1 MB in small pieces with no empty line is read in no time', { timeout: 1500 }, async () => {
+    const chunks = Array.from({ length: 16_383 }, () => new Uint8Array(64).fill(97))
+    expect((await failure(gemini([stream(chunks)]).ask())).reason).toBe('other')
+  })
+
   test('without the answer → other', async () => {
     expect((await failure(gemini([stream([other])]).ask())).reason).toBe('other')
   })
@@ -159,6 +206,9 @@ describe('failures', () => {
     ['quota text', failed('You exceeded your current quota'), 'limit', 1],
     ['RESOURCE_EXHAUSTED', failed('429 RESOURCE_EXHAUSTED'), 'limit', 1],
     ['HTTP 429', json({}, 429), 'limit', 1],
+    ['429 in the text', failed('HTTP 429 Too Many Requests'), 'limit', 1],
+    ['503 in the text', failed('503 Service Unavailable'), 'busy', 2],
+    ['429 inside a longer number', failed('request 14290 failed'), 'other', 1],
     ['high demand', failed('This model is experiencing high demand'), 'busy', 2],
     ['overloaded', failed('The model is overloaded'), 'busy', 2],
     ['UNAVAILABLE', failed('503 UNAVAILABLE'), 'busy', 2],
@@ -251,6 +301,20 @@ describe('the time limit and the signal', () => {
     await vi.advanceTimersByTimeAsync(50_000)
     expect((await error).reason).toBe('timeout')
     expect(cancel).toHaveBeenCalled()
+  })
+
+  test('pieces that are always ready do not hold the timer back', async () => {
+    let pieces = 0
+    const reply = () => new Response(new ReadableStream({
+      pull(controller) {
+        if (++pieces > 200_000) controller.close()
+        else controller.enqueue(new Uint8Array(0))
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } })
+    const engine = makeGemini({
+      url, config: { ...config, timeoutSeconds: 0.01 }, prompt: '', fetchImpl: async () => reply(),
+    })
+    expect((await failure(engine.ask('', new AbortController().signal))).reason).toBe('timeout')
   })
 
   test('nothing is left behind', async () => {
