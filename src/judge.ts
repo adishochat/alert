@@ -63,7 +63,7 @@ export function readJudgeConfig(path: string): JudgeConfig {
     gemini: {
       ...readEngine('gemini', gemini),
       googleDailyLimit: gemini.googleDailyLimit === null ? null
-        : check('gemini.googleDailyLimit', gemini.googleDailyLimit, isCount),
+        : check('gemini.googleDailyLimit', gemini.googleDailyLimit, isDailyLimit),
       maxOutputTokens: check('gemini.maxOutputTokens', gemini.maxOutputTokens, isCount),
     },
     openEventGapSeconds: check('openEventGapSeconds', file.openEventGapSeconds, isCount),
@@ -82,7 +82,7 @@ function readEngine(name: EngineName, engine: Record<string, unknown>): EngineCo
   const field = <T>(key: keyof EngineConfig, is: (value: unknown) => value is T) => check(`${name}.${key}`, engine[key], is)
   return {
     dial: field('dial', isDial),
-    middle: field('middle', isDial),
+    middle: field('middle', isMiddle),
     model: field('model', isText),
     effort: field('effort', isText),
     dailyCalls: field('dailyCalls', isCount),
@@ -98,14 +98,21 @@ function check<T>(name: string, value: unknown, is: (value: unknown) => value is
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isDial = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 100
+// Under 10, the bar would rise from dial 50 to 100.
+const isMiddle = (value: unknown): value is number => isDial(value) && value >= 10
 const isCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0
+// Under 10, there would be next to no calls left, or none.
+const isDailyLimit = (value: unknown): value is number => isCount(value) && value >= 10
 const isAboveZero = (value: unknown): value is number => Number.isFinite(value) && (value as number) > 0
 
 // How sure an engine must be. Two straight lines: from 100 at dial 1 to the middle at dial 50, and on to 10 at dial 100.
 export function bar(dial: number, middle: number): number {
   if (dial === 0) return Infinity
-  if (dial <= 50) return Math.min(100, 100 + (middle - 100) * (dial - 1) / 49)
-  return middle + (10 - middle) * (dial - 50) / 50
+  const line = dial <= 50
+    ? Math.min(100, 100 + (middle - 100) * (dial - 1) / 49)
+    : middle + (10 - middle) * (dial - 50) / 50
+  // So that a `sure` equal to the middle reaches it.
+  return Math.round(line * 100) / 100
 }
 
 // The input

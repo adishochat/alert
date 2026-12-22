@@ -48,17 +48,23 @@ test('a dial may be 0, 100 or a fraction', () => {
   for (const dial of [0, 12.5, 100]) expect(readChanged(c => { c.claude.dial = dial }).claude.dial).toBe(dial)
 })
 
+test('the lowest middle and Google limit are accepted', () => {
+  expect(readChanged(c => { c.gemini.middle = 10 }).gemini.middle).toBe(10)
+  expect(readChanged(c => { c.gemini.googleDailyLimit = 10 }).gemini.dailyCalls).toBe(8)
+})
+
 test.each<[string, (c: any) => void]>([
   ['claude.dial', c => { c.claude.dial = 101 }],
   ['claude.dial', c => { c.claude.dial = '50' }],
-  ['gemini.middle', c => { c.gemini.middle = -1 }],
+  ['gemini.middle', c => { c.gemini.middle = 9.9 }],
+  ['gemini.middle', c => { c.gemini.middle = 101 }],
   ['claude.model', c => { c.claude.model = '' }],
   ['gemini.effort', c => { delete c.gemini.effort }],
   ['claude.dailyCalls', c => { c.claude.dailyCalls = 0 }],
   ['gemini.slowAfterCalls', c => { c.gemini.slowAfterCalls = 2.5 }],
   ['claude.timeoutSeconds', c => { c.claude.timeoutSeconds = null }],
   ['claude.maxBudgetUsd', c => { c.claude.maxBudgetUsd = 0 }],
-  ['gemini.googleDailyLimit', c => { c.gemini.googleDailyLimit = 0 }],
+  ['gemini.googleDailyLimit', c => { c.gemini.googleDailyLimit = 9 }],
   ['gemini.googleDailyLimit', c => { delete c.gemini.googleDailyLimit }],
   ['gemini.maxOutputTokens', c => { c.gemini.maxOutputTokens = -5 }],
   ['openEventGapSeconds', c => { c.openEventGapSeconds = 0 }],
@@ -74,8 +80,12 @@ test.each([[0, 45, Infinity], [1, 45, 100], [50, 45, 45], [75, 45, 27.5], [100, 
   })
 
 test('the bar never rises as the dial goes up', () => {
-  for (const middle of [45, 60])
+  for (const middle of [10, 45, 60, 100])
     for (let dial = 2; dial <= 100; dial++) expect(bar(dial, middle)).toBeLessThanOrEqual(bar(dial - 1, middle))
+})
+
+test('a fractional middle is exactly the bar at dial 50', () => {
+  expect(bar(50, 10.2)).toBe(10.2)
 })
 
 test('a dial under 1 is no stricter than dial 1', () => {
@@ -149,6 +159,12 @@ test('a broken entry is dropped and the rest are kept', () => {
   expect(dropped).toHaveLength(broken.length + 1)
   expect(dropped.join()).not.toContain('סוד')
   expect(dropped.join()).not.toContain('maybe')
+})
+
+test('a broken entry leaves its id free', () => {
+  const { hits, dropped } = readHits({ hits: [{ ...entry, sure: 0 }, entry] }, asked)
+  expect(hits).toHaveLength(1)
+  expect(dropped).toHaveLength(1)
 })
 
 test('a missing event, title or official becomes null, "" or false; a bad area becomes unknown and a bad time unclear', () => {
