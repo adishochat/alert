@@ -198,6 +198,19 @@ export interface EventRow {
   clearedAt: number | null                          // since when an all-clear has waited for the other engine
   secondKind: 'bigger' | 'cleared' | null
 }
+export type Kind = 'new' | 'same' | 'bigger' | 'cleared'
+export type When = 'now' | 'earlier' | 'unclear'
+export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped'
+  | 'waits_for_channel' | 'waits_for_official' | 'waits_for_engine'
+export interface AnswerRow {
+  by: By; source: string; postId: string; kind: Kind | null    // null = the engine didn't list the post
+  area: Area; when: When; sure: number; title: string; official: boolean; eventId: number | null; outcome: Outcome; askedAt: number; answeredAt: number
+}
+export type EngineErrorReason = 'timeout' | 'login' | 'limit' | 'busy' | 'bad_answer' | 'other'
+export interface CallRow {
+  engine: EngineName; at: number; ms: number; error: EngineErrorReason | null
+  posts: number; tokensIn: number; tokensOut: number; test: boolean
+}
 export type EmailKind = 'first' | 'bigger' | 'cleared'
 export type EmailState = 'new' | 'drafted' | 'sent' | 'failed'
 export interface EmailRow {
@@ -220,11 +233,11 @@ export class Store {
   unsentEmails(): EmailRow[]                                    // 'new' and 'drafted', oldest first
   updateEmail(id: number, change: Partial<EmailRow>): void
   countEmails(since: number): number                            // all states except 'failed'
-  logAnswer(a: AnswerRow): void                                 // AnswerRow is defined in Task 6
+  logAnswer(a: AnswerRow): void
   answerFor(by: By, post: Post): AnswerRow | null
   eventOf(post: Post): number | null                            // the event either engine already gave this post
   waitingReports(eventId: number): { row: AnswerRow; post: Post }[]   // its answers with an outcome that starts with 'waits_', oldest first
-  logCall(c: CallRow): void                                     // CallRow is defined in Task 10
+  logCall(c: CallRow): void
   callsSince(engine: EngineName, since: number): CallRow[]
   getValue(key: string): string | null
   setValue(key: string, value: string | null): void             // null deletes
@@ -417,18 +430,11 @@ test('an English headline about gunmen at the border is worth judging', …)
 - Produces:
 
 ```ts
-export type Kind = 'new' | 'same' | 'bigger' | 'cleared'
-export type When = 'now' | 'earlier' | 'unclear'
+// Kind, When, Area, Outcome and AnswerRow come from src/store.ts (Task 3)
+export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = HOUR
 export interface Hit { post: Post; kind: Kind; event: string | null; area: Area; when: When; sure: number; title: string; official: boolean }
   // event: "e12" = an open event; "p3" = the event of post 3 in the same call, before or after this one
 export interface Answer { by: By; askedAt: number; posts: Post[]; hits: Hit[] }     // posts: all that were asked about, numbered from 0
-export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped'
-  | 'waits_for_channel' | 'waits_for_official' | 'waits_for_engine'
-export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = HOUR
-export interface AnswerRow {
-  by: By; source: string; postId: string; kind: Kind | null    // null = the engine didn't list the post
-  area: Area; when: When; sure: number; title: string; official: boolean; eventId: number | null; outcome: Outcome; askedAt: number; answeredAt: number
-}
 export interface EmailRequest { eventId: number; kind: EmailKind; title: string; post: Post; firstEmailAt: number | null; by: By[] }
 export interface MemoryDeps {
   store: Store; now: () => number
@@ -444,13 +450,15 @@ export function settleClears(d: MemoryDeps): void        // Task 10 calls it eve
 
 This is the only place that opens events or queues email. `applyAnswer` runs in one `store.tx`: events, emails, logged answers and the queue change are saved together or not at all.
 
-**How one hit is decided.** Take the `new` hits first and then the rest, each in post order, so a hit can point at a later post.
+**How one hit is decided.** Take the `new` hits first and then the rest, each in post order, so a hit can point at a later post. Judge every time limit by the post's own time, not by when the answer came, so a slow engine doesn't lose a pair of reports.
 
 1. **Strength.** Strong: `sure >= bar` and `when` is `now`. Weak: not strong, `sure >= bar - 15`, and `when` isn't `earlier`. Anything else is logged and does nothing: `earlier` if `when` is the reason, otherwise `below_bar`. A `cleared` hit needs only `sure >= bar`. `words` has no bar and is always strong.
-2. **Which event.** `store.eventOf(post)` if there is one. Otherwise the event the hit names; without a name, the open event with the latest related post whose area fits. Two areas fit when they're equal or one is `unknown`. When the named event's area doesn't fit, a `cleared` is ignored and anything else is treated as `new`.
+2. **Which event.** `store.eventOf(post)` if there is one; then a `new` counts as `same`, because the other engine already named the event. Otherwise the event the hit names; without a name, the open event with the latest related post whose area fits. Two areas fit when they're equal or one is `unknown`. When the named event's area doesn't fit, a `cleared` is ignored and anything else is treated as `new`.
 3. **`new` near an open event.** If an emailed event whose area fits had its last related post under an hour ago, and it wasn't cleared, this is that event, with kind `bigger`. If instead a waiting event is in the same known area, this is that event, with kind `same`.
-4. **No email yet for this event (or no event).** Strong: the first email. Weak: open the event as waiting, or add to it; when a weak report of the last 10 minutes came from another source with other words, the first email. "Other words" compares letters and digits only.
+4. **No email yet for this event (or no event).** Strong: the first email. Weak: open the event as waiting, or add to it; when a weak report of the last 10 minutes came from another source with other words, the first email. "Other words" compares letters and digits only. A post 30 minutes old or more never sends: strong opens the event silently, weak does nothing.
 5. **Email already sent.** `same`: nothing. `bigger`: needs strong and `official`. `cleared`: needs an official one or two sources with other words, and then both engines.
+
+`by` in an email names only the engines whose hits made it go out: the sure one, or those behind the two weak reports.
 
 - [ ] **Step 1: Write the failing tests.** Bars are 45 (Claude) and 60 (Gemini). Unless a row says otherwise, hits are `now`, in one area and not official. "Event emailed" means one `first` email exists.
 
@@ -466,7 +474,7 @@ This is the only place that opens events or queues email. `applyAnswer` runs in 
 | weak reports from two engines add up | Claude 40 on a's post, Gemini 50 on b's | one `first`, `by: ['claude', 'gemini']` |
 | an unclear time waits, however sure | `unclear` 90 on a, then `same` 45 on b | nothing, then one `first` |
 | old news never starts an alert | `earlier` 90 on a and on b | no event, `earlier` twice |
-| the second engine never repeats the first | Claude `new` 80, then Gemini `new` 90 on the same post, in another area | one email; Gemini's answer logged with that event |
+| the second engine never repeats the first | Claude `new` 80, then Gemini `new` 90 and official on the same post, in another area | one email; Gemini's answer logged with that event |
 | "new" in the same area within an hour is the same event | event emailed; 59 min after its last post, `new` 90 on source b | no email, `waits_for_official` |
 | the area can be unknown | the same with area `unknown` | the same |
 | "new" in another area is its own event | event in `west_bank` emailed; 5 min later `new` in `north` | a second event and `first` email |
@@ -529,7 +537,7 @@ export const answerSchema: object
 export function readHits(raw: unknown, posts: Post[]): { hits: Hit[]; dropped: string[] }  // throws only when there is no `hits` list
 export interface CallResult { raw: unknown; tokensIn: number; tokensOut: number }
 export interface Engine { name: EngineName; ask(input: string, signal: AbortSignal): Promise<CallResult> }
-export class EngineError extends Error { reason: 'timeout' | 'login' | 'limit' | 'busy' | 'bad_answer' | 'other' }
+export class EngineError extends Error { reason: EngineErrorReason }   // the type is in src/store.ts
 ```
 
 - [ ] **Step 1: Write `config/judge.json`**
@@ -663,10 +671,7 @@ test('no error, message, cause or stack contains the address', …)      // for 
 - Produces:
 
 ```ts
-export interface CallRow {
-  engine: EngineName; at: number; ms: number; error: EngineError['reason'] | null
-  posts: number; tokensIn: number; tokensOut: number; test: boolean
-}
+// CallRow comes from src/store.ts (Task 3)
 export interface EngineStatus { on: boolean; capped: boolean; lastOkAt: number | null; failingSince: number | null; reason: string | null }
 export class Workers {
   constructor(d: { store: Store; clock: Clock; config: JudgeConfig; engines: Engine[]
@@ -698,7 +703,7 @@ test('an engine whose dial is 0 or whose access is missing is never called', …
 // when no engine can answer
 test('both failed or capped: a phrase post sends at once, by words', …)
 test('nobody has answered a phrase post 45 seconds after it was read: words decide', …)
-test('five phrase posts in an outage make one email', …)     // words decide only while no event is open
+test('five phrase posts in an outage make one email', …)     // words decide only while no event is open; a waiting one doesn't count
 test('an engine that answered "nothing" is respected', …)    // then words do not decide
 test('settleClears runs every second', …)
 ```
