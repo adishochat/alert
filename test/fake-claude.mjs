@@ -11,7 +11,8 @@ const answer = {
   usage: { input_tokens: 5, cache_creation_input_tokens: 70, cache_read_input_tokens: 900, output_tokens: 40 },
 }
 
-if (order.mark) writeFileSync(order.mark, 'started')
+if (order.stubborn) process.on('SIGTERM', () => {})
+if (order.mark) writeFileSync(order.mark, String(process.pid))
 
 // A child of its own, which leaves its number in the file once it is ready.
 if (order.child) {

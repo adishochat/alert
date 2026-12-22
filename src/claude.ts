@@ -104,8 +104,8 @@ function run(
     child.stderr?.setEncoding('utf8').on('data', (text: string) => {
       errorText = (errorText + text).slice(-ERROR_TEXT_KEPT)
     })
-    // It may end without reading all of its input.
-    child.stdin?.on('error', () => {})
+    // It may end without reading all of its input, and an error nobody listens for would end the service.
+    for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.on('error', () => {})
     child.stdin?.end(input)
 
     child.on('error', () => {

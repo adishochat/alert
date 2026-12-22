@@ -84,9 +84,20 @@ test('the environment has no other settings', async () => {
 
 test('a slow answer is stopped, with everything it started', async () => {
   const file = join(root, 'slow.pid')
-  const error = await failure(ask({ hang: true, child: { file } }, { timeoutSeconds: 0.5 }))
+  const error = await failure(ask({ hang: true, child: { file } }, { timeoutSeconds: 2 }))
   expect(error.reason).toBe('timeout')
   await gone(pidIn(file))
+})
+
+test('a program that ignores SIGTERM is gone within a second and a half after its limit', async () => {
+  const file = join(root, 'deaf.pid')
+  const started = performance.now()
+  const error = await failure(ask({ hang: true, stubborn: true, mark: file }, { timeoutSeconds: 2 }))
+  expect(error.reason).toBe('timeout')
+  await gone(pidIn(file))
+  const after = performance.now() - started - 2000
+  expect(after).toBeGreaterThan(900)             // it did ignore SIGTERM
+  expect(after).toBeLessThan(1500)
 })
 
 test('an abort ends the call, and what ignores SIGTERM is killed', async () => {
