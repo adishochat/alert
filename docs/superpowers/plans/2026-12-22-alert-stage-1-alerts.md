@@ -450,6 +450,8 @@ export function settleClears(d: MemoryDeps): void        // Task 10 calls it eve
 
 This is the only place that opens events or queues email. `applyAnswer` runs in one `store.tx`: events, emails, logged answers and the queue change are saved together or not at all.
 
+**Changed while building.** Reviews and random tests found sequences in which these rules lost a real alert or sent two. The spec has the rules as built, and `src/events.ts` and its tests are the exact version.
+
 **How one hit is decided.** Take the `new` hits first and then the rest, each in post order, so a hit can point at a later post. Judge every time limit by the post's own time, not by when the answer came, so a slow engine doesn't lose a pair of reports.
 
 1. **Strength.** Strong: `sure >= bar` and `when` is `now`. Weak: not strong, `sure >= bar - 15`, and `when` isn't `earlier`. Anything else is logged and does nothing: `earlier` if `when` is the reason, otherwise `below_bar`. A `cleared` hit needs only `sure >= bar`. `words` has no bar and is always strong.
@@ -703,7 +705,7 @@ test('an engine whose dial is 0 or whose access is missing is never called', …
 // when no engine can answer
 test('both failed or capped: a phrase post sends at once, by words', …)
 test('nobody has answered a phrase post 45 seconds after it was read: words decide', …)
-test('five phrase posts in an outage make one email', …)     // words decide only while no event is open; a waiting one doesn't count
+test('five phrase posts in an outage make one email', …)     // words stay quiet for an hour after an emailed event's last post
 test('an engine that answered "nothing" is respected', …)    // then words do not decide
 test('settleClears runs every second', …)
 ```
@@ -744,7 +746,7 @@ test('first report', () => {
     { expect(m.html).toContain(s); expect(m.text).toContain(s) }
 })
 test('bigger', …)   // subject '🔴 עדכון: ' + title; preview 'עדכון למייל מ-07:03 · 07:38 · קבינט מדיני ביטחוני'
-                    // label 'עדכון, אושר ממקור נוסף'; the time line ends ' · המייל הראשון נשלח ב-07:03'
+                    // label 'עדכון ממקור רשמי'; the time line ends ' · המייל הראשון נשלח ב-07:03'
                     // closing line 'לא יישלחו מיילים נוספים על האירוע הזה.'
 test('cleared', …)  // subject '🟢 הוסר החשש: אין חדירת מחבלים בתקוע'; preview 'בהמשך למייל מ-17:23 · 17:36 · N12 צ\'אט הכתבים'
                     // label 'הוסר החשש'; the same time-line ending and closing line as bigger

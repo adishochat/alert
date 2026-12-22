@@ -96,7 +96,7 @@ Everything below is **[call]** unless marked. Emails and the sign-up page are in
 
 - **"זוהה על ידי" names the engine that raised the alert [owner]:** Claude, Gemini, or both when it took both. If neither
   was available it says "מילות מפתח".
-- The second email has the same layout. Its label says "עדכון, אושר ממקור נוסף" or "הוסר החשש", it names the time of the first email,
+- The second email has the same layout. Its label says "עדכון ממקור רשמי" or "הוסר החשש", it names the time of the first email,
   and it ends with "לא יישלחו מיילים נוספים על האירוע הזה."
 - The confirmation email holds one sentence, one button, and a note that the link works for 48 hours and can be ignored.
 - The original words are quoted as posted, cut at about 300 characters.
@@ -245,8 +245,11 @@ times on their own posts:
 - **"Cleared" needs both engines,** if both are on and answering within 20 seconds, besides the check between channels below. A wrong
   all-clear is worse than a late one.
 - If one engine is down or at its cap, the other carries on alone. If both are, a short, strict list of Hebrew phrases such as
-  "חדירת מחבלים" decides. An outage must not mean silence.
-- A post that already belongs to an event stays with it, whatever the second engine to read it calls it.
+  "חדירת מחבלים" decides. An outage must not mean silence. The phrases stay quiet for an hour after the last report of an event that
+  was emailed.
+- A post that already belongs to an event stays with it when the second engine reads it. The exception: an engine that is sure it's a new
+  attack can still send, if the area differs or the event had been quiet for an hour. Otherwise one engine's mistake would silence the
+  other. The cost is a second email now and then, when both meant the same event.
 
 Averaging the two scores was rejected. In the test Gemini missed the 9 Dec border report once while Claude caught it, and an average
 would have lost that alert. The cost is that each engine's mistakes get through. That's what the engine's name in the email and the
@@ -256,7 +259,7 @@ dials are for.
 answer, even when it arrives later, and a report command lists for each alert who raised it, both scores, and how it ended.
 
 **Keeping use low [owner]:**
-- Posts that arrive together share one call, up to 20 posts, each cut to 300 characters.
+- Posts that arrive together share one call, up to 20 posts from at most 10 minutes, each cut to 300 characters.
 - For background an engine gets only the open events and up to 10 related posts from the last hour, cut to 200 characters.
 - It lists only posts that might matter, so a quiet batch gets an almost empty answer.
 - While an event is open, at most one call a minute per engine. After 250 calls in a day, one every 5 minutes, so the last 150 last
@@ -342,7 +345,11 @@ raised alert level, not about attackers, so that evening isn't in the table.
   Jerusalem. An unknown area matches any.
 - Two channels with the same words count as one, because channels copy each other.
 - **The cost:** two separate attacks in the West Bank within an hour give one email, unless the army speaks about the second.
-- After an all-clear, a new report in that area is a new event.
+- After an all-clear email, a report that an engine calls new is a new event at once. A report it takes for the old event stays silent for
+  15 minutes and is a new event after that. In Tekoa a channel repeated the shooting three minutes after the all-clear; in the Golan the
+  helicopter opened fire 16 minutes after "חזלש".
+- An event whose area nobody knows takes the first area a report gives it. Until then it holds back reports from elsewhere for 10 minutes,
+  not an hour.
 
 ### Event memory
 
