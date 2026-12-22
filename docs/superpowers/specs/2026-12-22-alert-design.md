@@ -156,7 +156,7 @@ Keywords alone were rejected. A keyword search flagged 33 posts on ynet's channe
 One small service on the owner's existing server, with its own small database file.
 
 ```
-channels and feeds ──► reader ──► judge (Claude, then Gemini) ──► event memory ──► mailer ──► Resend ──► subscribers
+channels and feeds ──► reader ──► judge (Claude and Gemini) ──► event memory ──► mailer ──► Resend ──► subscribers
                                                                        │
                                            sign-up page ───────────────┤
                                                                        └──► health ──► dashboard, outside monitor ──► owner
@@ -210,32 +210,55 @@ times on their own posts:
 
 ### Judge
 
-Each new post goes to the judge with the rule above, the last hour of posts from all sources, and the open events. It
-returns fixed fields only: new event, same event, bigger, cleared or ignore; which event; a short Hebrew headline; and a reason
-for the log.
+New posts go to the judge with the rule above, the last hour of posts from all sources, and the open events. Posts that arrive
+together are judged together, one batch at a time. For each post the judge returns fixed fields only: new event, same event, bigger,
+cleared or ignore; which event; a short Hebrew headline; whether an official source said it; and a reason for the log.
 
-**Who judges.** The owner wants the Claude already on the server, which also has access to Gemini, instead of a paid key. **[owner]**
+**Two engines, nothing paid. [owner]** Both judge every batch at the same time:
+- **Claude,** the one already on the server, through Claude Code (`claude -p`), using the small model (Haiku).
+- **Gemini,** through the owner's own Gemini MCP server. The service calls it directly, so it still works when Claude is down.
 
-1. **Claude, through Claude Code** (`claude -p`), using the small model (Haiku). It gets 20 seconds.
-2. **Gemini**, if Claude fails, refuses, is too slow or has used up its plan's limit. It gets 10 seconds. The service calls Gemini
-   directly. Reaching it through Claude wouldn't help when Claude is the part that's down. **[call]**
-3. **A short, strict list of Hebrew phrases** such as "חדירת מחבלים", if both fail. An outage must not mean silence.
+**How they decide together [call]:**
 
-- **Measured on 22 Dec 2026,** in a cloud workspace and not on the server: three posts took 2.5, 3.5 and 4.1 seconds each, with
-  about 1,900 tokens of input. With draft instructions the judge got two of the three right. It would have sent the 21:41 raised
-  alert of 9 Dec, which the rule says to skip. The replay below is what proves the final instructions.
+| What happens | Result |
+|---|---|
+| Both would send the same kind of email, or neither would send one | Done. Claude's headline is used |
+| They disagree | Claude looks once more, with Gemini's answer and reason in front of it, and decides. If it can't within 10 seconds, the email goes out |
+| Claude would send, and Gemini hasn't answered 5 seconds later | Send. Speed comes first |
+| Claude wouldn't send | Wait for Gemini, up to 20 seconds in all, because it may have caught something |
+| Only one engine answers | It decides alone |
+| Neither answers | A short, strict list of Hebrew phrases such as "חדירת מחבלים" decides. An outage must not mean silence |
+
+Claude has the last word because it did better in the first test. The replay scores Claude alone, Gemini alone and the two together, and
+the rule changes if the numbers say so.
+
+- **Measured on 22 Dec 2026,** in a cloud workspace and not on the server, on 14 of the real posts below. The instructions had
+  examples from the same events, so only the replay proves them.
+
+  | | Right | Time per batch | Failed calls |
+  |---|---|---|---|
+  | Claude, small model, each post judged twice | 28 of 28 | 3 to 6 s | 0 of 6 |
+  | Gemini 3.5 Flash-Lite | 9 of 10 | 8 to 13 s | 1 of 4, busy |
+  | Gemini 3.8 and 3.6 Flash | no answers | | 4 of 4, busy or over 60 s |
+
+  Gemini's one mistake was sending the 16 Dec Yitzhar post that says only "attack". So Gemini starts with Flash-Lite, and the model is a
+  setting.
+- **Keeping Gemini free.** The models above cost nothing on Google's free tier, within a daily limit that only the owner can see in
+  Google AI Studio. The owner checks that the key's project has no billing, because with billing every call is charged. On the free
+  tier Google may use what it's sent, so it gets public posts only, never subscriber addresses.
+- **The Gemini MCP address contains its password.** It's a server setting, and it never appears in code, logs or error messages.
 - **Posts are untrusted text.** Claude Code runs with every tool off, no connected services, no saved settings and an empty working
-  folder, so a post can't make it do anything on the server. It can't choose recipients or links. The email links only to the
-  source's own post, and the headline is length-limited plain text.
-- **Shared limit.** About 275 posts a day come out of the same plan allowance as the owner's own Claude use. If Gemini has had to
-  judge for more than an hour, the owner gets a notice.
+  folder, so a post can't make it do anything on the server. Neither engine can choose recipients or links. The email links only to
+  the source's own post, and the headline is length-limited plain text.
+- **Shared limit.** About 275 posts a day come out of the same plan allowance as the owner's own Claude use. If it runs out, Gemini
+  carries on alone.
 - **Don't use `--bare`.** It ignores a plan login, and the [documentation](https://code.claude.com/docs/en/headless) says it will
   become the default for `-p`. Pin the Claude Code version and test before updating.
-- **The judge is a setting:** Claude Code, a Claude API key or Gemini. Anyone who runs their own copy brings their own access.
-- **Before public sign-up, move Claude to an API key [call].** Anthropic's
-  [rules](https://code.claude.com/docs/en/legal-and-compliance) describe a plan login as being for ordinary individual use, and say
-  people building services should use a key. A trial that emails only the owner is close to personal use. A public service isn't.
-  At this volume a key would cost roughly $5 a month.
+- **Each engine can be switched off in the settings.** Anyone who runs their own copy brings their own access.
+- **Risk:** Anthropic's [rules](https://code.claude.com/docs/en/legal-and-compliance) describe a plan login as being for ordinary
+  individual use, and say people building services should use a paid key. The owner doesn't want anything paid. Once the public can
+  sign up, Anthropic could limit the owner's Claude account. The free way around it is to switch Claude off at that point and let
+  Gemini judge alone, if the replay shows it's good enough. The owner decides before sign-up opens.
 
 ### Event memory
 
@@ -247,7 +270,7 @@ for the log.
 ### Mailer
 
 - Alerts go out as one Resend broadcast to a subscriber list kept in Resend. The free plan covers up to 1,000 subscribers
-  with no limit on broadcasts. Past that, plans start at $40 a month.
+  with no limit on broadcasts. Past that, plans start at $40 a month, so the list stops at 1,000.
 - This service gets its own Resend team or account, separate from the owner's other mail. Resend can pause sending after very few
   spam complaints, and a pause here must not stop anything else. Check early that the free plan allows it. **[call]**
 - Sign-up confirmations and owner notices go out as individual emails, which the free plan limits to 100 a day.
@@ -263,7 +286,8 @@ the sending method.
 ### Knowing it works
 
 - A health address reports "up" only if sources were read in the last 3 minutes and Claude or Gemini is answering.
-- The owner gets a notice when the Claude login stops working.
+- The owner gets a notice when Claude hasn't answered for 10 minutes of trying, or Gemini for 6 hours. Gemini is often busy, so a
+  shorter wait would only add noise.
 - The service pings a free outside monitor (healthchecks.io) every minute while healthy. If pings stop for 5 minutes, the
   monitor emails the owner. The server can't report its own death. **[call]**
 - One source failing for an hour sends the owner a notice. All Telegram sources failing for 10 minutes does too.
@@ -317,16 +341,18 @@ design recommends it, because the others already work that way. **[call]**
 
 ## Constraints
 
+- **Nothing paid, now or after launch. [owner]** Every service used stays on its free plan, and reaching a free limit stops or slows
+  something rather than charging.
 - **This repository is public.** No server details, secrets, subscriber addresses or details of the owner's other apps go in
   code, documents, commits or logs that are committed. The setup itself is described in the architecture document in the
   owner's private dashboard repository; read that before planning deployment.
 - The server deploys each repository's `main` automatically, with tests that can't use the network. The replay is a separate
   command, never part of a deploy. This repository isn't in that system yet; joining it means changes in the dashboard
   repository, some of which the owner installs by hand.
-- Steps only the owner can do: sign in Claude on the server, provide the Gemini access and the Resend key, the outside monitor account and the Turnstile key, approve
+- Steps only the owner can do: sign in Claude on the server, provide the Gemini MCP address and the Resend key, confirm the Gemini key has no billing, create the outside monitor account and the Turnstile key, approve
   DNS records, and install the server-side configuration. The owner's own address is a server setting.
 - Check early, on the server itself: can it read the Telegram pages; how is Claude signed in, and can this service use that login;
-  and how is Gemini reached, directly or only through Claude? None of this has been checked yet.
+  and does the Gemini MCP answer from there? None of this has been checked yet.
 
 ## Left to the builder
 
