@@ -340,6 +340,21 @@ test('a slow engine\'s "new" about a post from before the all-clear sends nothin
   expect(emails).toHaveLength(2)
 })
 
+test.each([4, 0])('a slow engine\'s "new" about a post %d minutes before the all-clear, which the other engine left out, sends nothing', minutes => {
+  emailedEvent()
+  wait(5)
+  const leftOut = post('b')
+  sayNothing('claude', leftOut)
+  wait(minutes)
+  say('claude', officialClear(post('a')))
+  clock += 20_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first', 'cleared'])
+  expect(say('gemini', hit(leftOut, 'new', 90))).toEqual(['already_sent'])
+  expect(row('gemini', leftOut).eventId).toBe(1)
+  expect(emails).toHaveLength(2)
+})
+
 test('"cleared" about a cleared event is already sent, whenever it comes', () => {
   clearedEvent()
   wait(60)
@@ -514,6 +529,16 @@ test.each<Kind>(['new', 'same'])('after an all-clear, an event nobody was told a
   say('claude', hit(p, 'new', 40, { area: 'unknown' }))
   expect(say('gemini', hit(p, kind, 90))).toEqual(['email'])
   expect(emails[2]).toMatchObject({ eventId: 2, kind: 'first' })
+})
+
+// On purpose: the words alert may be about something else, and a second email is better than losing an attack that an
+// engine placed in an event of its own.
+test('an emailed event of unknown area does not swallow one nobody was told about', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 40, { area: 'north' }))
+  expect(say('words', hit(post('b'), 'new', 100, { area: 'unknown' }))).toEqual(['email'])
+  expect(say('gemini', hit(p, 'new', 90, { area: 'north' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 2, kind: 'first', by: ['words'] }, { eventId: 1, kind: 'first', by: ['gemini'] }])
 })
 
 test('an emailed event elsewhere does not swallow one nobody was told about', () => {
@@ -943,12 +968,13 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
   for (let run = 0; run < 2000; run++) {
     s = new Store(':memory:')
     const queueEmail = (r: EmailRequest) => {
-      // One area gets one first email for reports less than an hour apart, unless an all-clear came in between.
+      // One area gets one first email for posts less than an hour apart, unless an all-clear came in between.
       const told = s.openEvents(clock)
       const area = told.find(e => e.id === r.eventId)!.area
       for (const e of r.kind === 'first' && area !== 'unknown' ? told : []) {
         const earlier = emails.find(other => other.eventId === e.id && other.kind === 'first')
-        if (earlier && e.area === area && e.secondKind !== 'cleared' && Math.abs(earlier.post.at - r.post.at) < HOUR)
+        const cleared = e.secondKind === 'cleared' && r.post.at > e.clearedAt!
+        if (earlier && e.area === area && !cleared && Math.abs(earlier.post.at - r.post.at) < HOUR)
           repeated.push({ run, earlier, now: r })
       }
       d0.queueEmail(r)

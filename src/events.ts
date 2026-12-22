@@ -160,7 +160,10 @@ function eventNearNew(open: EventRow[], hit: Hit): { event: EventRow | null; kin
 }
 
 function emailedNear(open: EventRow[], hit: Hit, inArea: (event: EventRow) => boolean): EventRow | undefined {
-  return open.findLast(event => event.firstEmailAt !== null && event.secondKind !== 'cleared' && inArea(event)
+  // A cleared event still takes in posts from before its all-clear: a slow engine may only now report one.
+  const counts = ({ secondKind, clearedAt }: EventRow) =>
+    secondKind !== 'cleared' || (clearedAt !== null && hit.post.at <= clearedAt)
+  return open.findLast(event => event.firstEmailAt !== null && counts(event) && inArea(event)
     && apart(event.lastRelatedAt, hit.post.at) < SAME_AREA_MS)
 }
 
