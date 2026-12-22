@@ -97,3 +97,32 @@ test('a secret inside a longer one does not leave the rest showing, and empty on
   const line = logged(['', 'abc', 'abc-tail'], { note: 'abc-tail and abc' })
   expect(JSON.parse(line)).toEqual({ event: 'read failed', note: '[hidden] and [hidden]' })
 })
+
+test('a BigInt is printed as its digits', () => {
+  expect(JSON.parse(logged([], { big: 12n }))).toEqual({ event: 'read failed', big: '12' })
+})
+
+test('an error that is its own cause is printed once', () => {
+  const error = new Error('loop s3cret')
+  error.cause = error
+  const printed = JSON.parse(logged(['s3cret'], { error })).error
+  expect(printed).toMatchObject({ message: 'loop [hidden]', cause: 'Error: loop [hidden]' })
+})
+
+test('fields that cannot be printed still leave a line with the event, redacted', () => {
+  const cyclic: Record<string, unknown> = {}
+  cyclic.self = cyclic
+  const unreadable = { get boom(): never { throw new Error('no') } }
+  for (const fields of [{ cyclic }, unreadable, { toJSON: { toJSON() { throw new Error('no') } } }]) {
+    const lines: string[] = []
+    makeLog(['s3cret'], l => lines.push(l))('lost s3cret', fields)
+    expect(lines.map(l => JSON.parse(l))).toEqual([{ event: 'lost [hidden]', unprintable: true }])
+  }
+})
+
+test('an AggregateError keeps the errors inside it, as when fetch fails', () => {
+  const inside = [new Error('connect ECONNREFUSED s3cret'), new Error('connect ENETUNREACH')]
+  const error = new TypeError('fetch failed', { cause: new AggregateError(inside, 'all failed') })
+  const printed = JSON.parse(logged(['s3cret'], { error })).error
+  expect(printed.cause.errors.map((e: Error) => e.message)).toEqual(['connect ECONNREFUSED [hidden]', 'connect ENETUNREACH'])
+})
