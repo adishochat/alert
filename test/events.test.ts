@@ -1,0 +1,851 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { HOUR, MINUTE } from '../src/clock.ts'
+import { applyAnswer, settleClears, type EmailRequest, type Hit, type MemoryDeps } from '../src/events.ts'
+import { Store, type AnswerRow, type Area, type By, type EngineName, type Kind, type Outcome, type Post, type When } from '../src/store.ts'
+
+const START = Date.UTC(2026, 10, 30, 15, 0)
+const BARS = { claude: 45, gemini: 60 }
+
+let s: Store
+let clock: number
+let posts: number                 // how many were made, for their ids
+let emails: EmailRequest[]
+let asked: EngineName[]
+let caps: number
+let unavailable: Set<EngineName>
+let d: MemoryDeps
+
+beforeEach(() => {
+  s = new Store(':memory:')
+  clock = START
+  posts = 0
+  emails = []
+  asked = []
+  caps = 0
+  unavailable = new Set()
+  d = {
+    store: s, now: () => clock, bar: engine => BARS[engine], available: engine => !unavailable.has(engine),
+    askNow: engine => { asked.push(engine) }, onCap: () => { caps++ },
+    queueEmail: r => {
+      s.insertEmail({ eventId: r.eventId, kind: r.kind, subject: r.title, html: '', text: '', createdAt: clock })
+      emails.push(r)
+    },
+  }
+})
+
+const wait = (minutes: number) => { clock += minutes * MINUTE }
+
+// Stores a post that is `age` minutes old.
+function post(source: string, age = 0, text = `דיווח ${posts}`): Post {
+  const p = { source, id: String(posts++), at: clock - age * MINUTE, text, url: `https://t.me/${source}/${posts}` }
+  s.addPosts([{ post: p, queue: true }], clock)
+  return p
+}
+
+const hit = (p: Post, kind: Kind, sure: number, change: Partial<Hit> = {}): Hit =>
+  ({ post: p, kind, sure, event: null, area: 'north', when: 'now', title: `כותרת ${p.id}`, official: false, ...change })
+
+// One answer about the posts of these hits, and what was logged for each.
+function say(by: By, ...hits: Hit[]): Outcome[] {
+  applyAnswer(d, { by, askedAt: clock, posts: hits.map(h => h.post), hits })
+  return hits.map(h => row(by, h.post).outcome)
+}
+
+// An answer that lists none of its posts.
+const sayNothing = (by: By, ...about: Post[]) => applyAnswer(d, { by, askedAt: clock, posts: about, hits: [] })
+
+const row = (by: By, p: Post): AnswerRow => s.answerFor(by, p)!
+const open = () => s.openEvents(clock)
+const kinds = () => emails.map(e => e.kind)
+
+// An event with a first email, about a new post of source a.
+function emailedEvent(area: Area = 'north'): number {
+  const p = post('a')
+  expect(say('claude', hit(p, 'new', 90, { area }))).toEqual(['email'])
+  return row('claude', p).eventId!
+}
+
+const clear = (p: Post, change: Partial<Hit> = {}) => hit(p, 'cleared', 90, change)
+const officialClear = (p: Post, change: Partial<Hit> = {}) => clear(p, { official: true, ...change })
+
+// The first email
+
+test('a sure engine sends alone', () => {
+  const p = post('a')
+  expect(say('claude', hit(p, 'new', 45))).toEqual(['email'])
+  expect(emails).toStrictEqual([{ eventId: 1, kind: 'first', title: 'כותרת 0', post: p, firstEmailAt: null, by: ['claude'] }])
+  expect(open()).toStrictEqual([{
+    id: 1, title: 'כותרת 0', area: 'north', openedAt: START, lastRelatedAt: START, waiting: false, closed: false,
+    firstEmailAt: START, clearedAt: null, secondKind: null,
+  }])
+})
+
+test('a weak report waits', () => {
+  const p = post('a')
+  expect(say('claude', hit(p, 'new', 44))).toEqual(['waits_for_channel'])
+  expect(say('gemini', hit(p, 'new', 59))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+  expect(open()).toMatchObject([{ waiting: true, firstEmailAt: null }])
+})
+
+test('too weak does nothing', () => {
+  const p = post('a')
+  expect(say('claude', hit(p, 'new', 29))).toEqual(['below_bar'])
+  expect(say('gemini', hit(p, 'new', 44))).toEqual(['below_bar'])
+  expect(open()).toEqual([])
+  expect(row('claude', p).eventId).toBeNull()
+})
+
+test('15 under the bar is weak, not too weak', () => {
+  const p = post('a')
+  expect(say('claude', hit(p, 'new', 30))).toEqual(['waits_for_channel'])
+  expect(say('gemini', hit(p, 'new', 45))).toEqual(['waits_for_channel'])
+})
+
+test('a second channel turns two weak reports into an alert', () => {
+  say('claude', hit(post('a'), 'new', 40))
+  wait(9)
+  const b = post('b')
+  expect(say('claude', hit(b, 'same', 40, { event: 'e1' }))).toEqual(['email'])
+  expect(emails).toStrictEqual([{ eventId: 1, kind: 'first', title: 'כותרת 1', post: b, firstEmailAt: null, by: ['claude'] }])
+  expect(open()).toMatchObject([{ waiting: false, title: 'כותרת 1', firstEmailAt: clock }])
+})
+
+test.each<[Area, number]>([['north', 1], ['unknown', 0]])('two weak "new" reports in %s make %d emails', (area, count) => {
+  say('claude', hit(post('a'), 'new', 40, { area }))
+  wait(5)
+  say('claude', hit(post('b'), 'new', 40, { area }))
+  expect(emails).toHaveLength(count)
+  expect(open()).toHaveLength(2 - count)
+})
+
+test.each([10, 11])('two weak reports %d minutes apart do not meet', minutes => {
+  const a = post('a')
+  say('claude', hit(a, 'new', 40))
+  wait(minutes)
+  const b = post('b')
+  expect(say('claude', hit(b, 'new', 40))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+  expect(row('claude', b).eventId).not.toBe(row('claude', a).eventId)
+  expect(open()).toMatchObject([{ id: row('claude', b).eventId, waiting: true }])
+})
+
+test('weak reports meet by the time of their posts, however late the answer', () => {
+  say('claude', hit(post('a'), 'new', 40))
+  wait(5)
+  const b = post('b')
+  wait(11)
+  expect(say('gemini', hit(b, 'new', 50))).toEqual(['email'])
+  expect(emails).toMatchObject([{ post: b, by: ['claude', 'gemini'] }])
+})
+
+test('a weak report meets one about a later post', () => {
+  const early = post('b')
+  wait(5)
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('gemini', hit(early, 'new', 50))).toEqual(['email'])
+  expect(open()).toMatchObject([{ openedAt: clock, lastRelatedAt: clock }])
+})
+
+test('a report 10 minutes before the waiting one does not meet it', () => {
+  const early = post('b')
+  wait(10)
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('gemini', hit(early, 'new', 50))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+})
+
+test('a weak report meets any report of the event, not only its last', () => {
+  say('claude', hit(post('a', 0), 'new', 40))
+  const b = post('b')
+  wait(6)
+  say('claude', hit(post('a'), 'same', 40, { event: 'e1' }))
+  wait(6)
+  say('claude', hit(post('a'), 'same', 40, { event: 'e1' }))
+  expect(say('gemini', hit(b, 'new', 50))).toEqual(['email'])
+})
+
+test('a copied post is not a second channel', () => {
+  say('claude', hit(post('a', 0, 'Shots fired: 2 wounded!'), 'new', 40))
+  wait(1)
+  expect(say('claude', hit(post('b', 0, '🔴 shots fired, 2 WOUNDED'), 'same', 40, { event: 'e1' }))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+})
+
+test('the same channel is not a second channel', () => {
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('claude', hit(post('a'), 'same', 40, { event: 'e1' }))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+})
+
+test('weak reports from two engines add up', () => {
+  say('gemini', hit(post('a'), 'new', 50))
+  say('claude', hit(post('b'), 'new', 40))
+  expect(emails).toMatchObject([{ kind: 'first', by: ['claude', 'gemini'] }])
+})
+
+test('an unclear time waits, however sure', () => {
+  expect(say('claude', hit(post('a'), 'new', 90, { when: 'unclear' }))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+  expect(say('claude', hit(post('b'), 'same', 45, { event: 'e1' }))).toEqual(['email'])
+  expect(emails).toHaveLength(1)
+})
+
+test('old news never starts an alert', () => {
+  expect(say('claude', hit(post('a'), 'new', 90, { when: 'earlier' }))).toEqual(['earlier'])
+  expect(say('claude', hit(post('b'), 'new', 90, { when: 'earlier' }))).toEqual(['earlier'])
+  expect(say('claude', hit(post('b'), 'new', 29, { when: 'earlier' }))).toEqual(['below_bar'])
+  expect(open()).toEqual([])
+})
+
+test('a sure report about a waiting event sends, by the sure engine alone', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 40))
+  expect(say('gemini', hit(p, 'new', 90))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, by: ['gemini'] }])
+})
+
+test('words have no bar and no queue', () => {
+  const p = post('a')
+  expect(say('words', hit(p, 'new', 0, { area: 'unknown' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ by: ['words'] }])
+  expect(s.queued('claude')).toEqual([p])
+  expect(s.queued('gemini')).toEqual([p])
+  expect(say('words', clear(post('b')))).toEqual(['none'])
+  expect(say('claude', hit(p, 'new', 90))).toEqual(['none'])
+  expect(emails).toHaveLength(1)
+})
+
+// Which event
+
+test('the second engine never repeats the first', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 80))
+  expect(say('gemini', hit(p, 'new', 90, { official: true, area: 'center' }))).toEqual(['none'])
+  expect(emails).toHaveLength(1)
+  expect(row('gemini', p).eventId).toBe(1)
+  expect(open()).toMatchObject([{ area: 'north' }])
+})
+
+test.each<Area>(['north', 'unknown'])('"new" in %s within an hour is the same event', area => {
+  emailedEvent('north')
+  wait(59)
+  expect(say('claude', hit(post('b'), 'new', 90, { area }))).toEqual(['waits_for_official'])
+  expect(emails).toHaveLength(1)
+  expect(open()).toHaveLength(1)
+})
+
+test('"new" in another area is its own event', () => {
+  emailedEvent('west_bank')
+  wait(5)
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'north' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 2, kind: 'first' }])
+})
+
+test('"same" with another area is a new event', () => {
+  emailedEvent('west_bank')
+  wait(5)
+  expect(say('claude', hit(post('b'), 'same', 90, { event: 'e1', area: 'north' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 2, kind: 'first' }])
+})
+
+test('"cleared" with another area is ignored', () => {
+  emailedEvent('west_bank')
+  const p = post('b')
+  expect(say('claude', officialClear(p, { event: 'e1', area: 'north' }))).toEqual(['none'])
+  expect(row('claude', p).eventId).toBeNull()
+  expect(asked).toEqual([])
+})
+
+test.each([60, 61])('after %d minutes "new" is new', minutes => {
+  emailedEvent()
+  wait(minutes)
+  expect(say('claude', hit(post('b'), 'new', 90))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 2, kind: 'first' }])
+})
+
+test('after an all-clear "new" is new', () => {
+  emailedEvent()
+  unavailable.add('gemini')
+  say('claude', officialClear(post('a')))
+  wait(5)
+  expect(say('claude', hit(post('b'), 'new', 90))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 1, kind: 'cleared' }, { eventId: 2, kind: 'first' }])
+})
+
+test('two posts in one answer about one event', () => {
+  const [p0, p1] = [post('a'), post('b')]
+  expect(say('claude', hit(p0, 'same', 90, { event: 'p1' }), hit(p1, 'new', 90))).toEqual(['none', 'email'])
+  expect(emails).toMatchObject([{ kind: 'first', post: p1 }])
+  expect(row('claude', p0).eventId).toBe(1)
+})
+
+test('a chain of posts leads to its event', () => {
+  emailedEvent()
+  const about = [post('a'), post('b'), post('c')]
+  say('claude', hit(about[0]!, 'same', 90, { event: 'p1' }), hit(about[1]!, 'same', 90, { event: 'p2' }), hit(about[2]!, 'same', 90, { event: 'e1' }))
+  expect(about.map(p => row('claude', p).eventId)).toEqual([1, 1, 1])
+  expect(emails).toHaveLength(1)
+})
+
+test('posts that name each other make one event', () => {
+  const [p0, p1] = [post('a'), post('b')]
+  expect(say('claude', hit(p0, 'same', 90, { event: 'p1' }), hit(p1, 'same', 90, { event: 'p0' }))).toEqual(['email', 'none'])
+  expect(open()).toHaveLength(1)
+  wait(120)
+  expect(say('claude', hit(post('a'), 'same', 90, { event: 'p0' }))).toEqual(['email'])
+})
+
+test('"same" about a post that opened nothing is new', () => {
+  const [p0, p1] = [post('a'), post('b')]
+  expect(say('claude', hit(p0, 'new', 10), hit(p1, 'same', 90, { event: 'p0' }))).toEqual(['below_bar', 'email'])
+  expect(emails).toMatchObject([{ kind: 'first', post: p1 }])
+})
+
+test('the event a "new" post names counts for nothing, also for posts that point at it', () => {
+  emailedEvent()
+  wait(120)
+  const [p0, p1] = [post('a'), post('b')]
+  expect(say('claude', hit(p0, 'same', 90, { event: 'p1' }), hit(p1, 'new', 10, { event: 'e1' }))).toEqual(['email', 'below_bar'])
+  expect(row('claude', p0).eventId).toBe(2)
+})
+
+test.each(['e99', 'p7', 'x'])('"same" naming %s, which is nothing, is new and does not fall back to an open event', event => {
+  emailedEvent('north')
+  wait(120)
+  expect(say('claude', hit(post('b'), 'same', 90, { event }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1 }, { eventId: 2 }])
+  expect(say('claude', officialClear(post('b'), { event }))).toEqual(['none'])
+})
+
+test('without a name, a hit is about the open event with the latest related post in its area', () => {
+  emailedEvent('north')
+  wait(61)
+  emailedEvent('north')
+  wait(1)
+  emailedEvent('center')
+  const p = post('b')
+  say('claude', hit(p, 'same', 90))
+  expect(row('claude', p).eventId).toBe(2)
+})
+
+test('"same" with no open event is new', () => {
+  expect(say('claude', hit(post('a'), 'same', 90))).toEqual(['email'])
+  expect(emails).toMatchObject([{ kind: 'first' }])
+})
+
+test('an event of unknown area takes the first known one', () => {
+  emailedEvent('unknown')
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'north' }))).toEqual(['waits_for_official'])
+  expect(open()).toMatchObject([{ area: 'north' }])
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'center' }))).toEqual(['email'])
+  expect(emails).toHaveLength(2)
+})
+
+test('a closed event does not swallow the other engine', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 40))
+  expect(say('claude', clear(post('a')))).toEqual(['none'])
+  expect(open()).toEqual([])
+  expect(say('gemini', hit(p, 'new', 90))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 2, kind: 'first', by: ['gemini'] }])
+})
+
+test('a related post keeps the event open', () => {
+  emailedEvent()
+  wait(11 * 60)
+  expect(say('claude', hit(post('b'), 'same', 90, { event: 'e1' }))).toEqual(['none'])
+  expect(s.openEvents(START + 23 * HOUR - 1)).toHaveLength(1)
+  expect(s.openEvents(START + 23 * HOUR)).toEqual([])
+})
+
+test('a late answer about an early post does not shorten the event', () => {
+  const early = post('b')
+  wait(5)
+  emailedEvent()
+  expect(say('gemini', hit(early, 'new', 90))).toEqual(['waits_for_official'])
+  expect(open()).toMatchObject([{ openedAt: clock, lastRelatedAt: clock }])
+})
+
+test('a hit that does nothing leaves the event alone', () => {
+  emailedEvent('unknown')
+  wait(5)
+  const p = post('b')
+  say('claude', hit(p, 'same', 29, { event: 'e1' }))
+  expect(row('claude', p).eventId).toBeNull()
+  expect(open()).toMatchObject([{ area: 'unknown', lastRelatedAt: START }])
+})
+
+// Old posts
+
+test('an old first post opens the event silently, and the next fresh one sends', () => {
+  const old = post('a', 31)
+  expect(say('claude', hit(old, 'new', 90))).toEqual(['too_old'])
+  expect(emails).toEqual([])
+  expect(open()).toMatchObject([{ id: row('claude', old).eventId, waiting: false, firstEmailAt: null }])
+  const fresh = post('b', 2)
+  expect(say('claude', hit(fresh, 'same', 90, { event: 'e1' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first', post: fresh }])
+})
+
+test('a weak report does not put a silent event back to waiting', () => {
+  say('claude', hit(post('a', 31), 'new', 90))
+  expect(say('claude', hit(post('b'), 'same', 40, { event: 'e1' }))).toEqual(['waits_for_channel'])
+  wait(11)
+  expect(open()).toMatchObject([{ id: 1, waiting: false }])
+})
+
+test('exactly 30 minutes is too old', () => {
+  expect(say('claude', hit(post('a', 30), 'new', 90))).toEqual(['too_old'])
+  expect(emails).toEqual([])
+})
+
+test('a weak old post does nothing', () => {
+  const p = post('a', 30)
+  expect(say('claude', hit(p, 'new', 40))).toEqual(['too_old'])
+  expect(row('claude', p).eventId).toBeNull()
+  expect(s.openEvents(p.at)).toEqual([])
+})
+
+test('a strong old post ends the waiting', () => {
+  const p = post('a', 29)
+  say('claude', hit(p, 'new', 40))
+  wait(1)
+  expect(say('gemini', hit(p, 'new', 90))).toEqual(['too_old'])
+  expect(open()).toMatchObject([{ id: 1, waiting: false, firstEmailAt: null }])
+})
+
+// Bigger
+
+test('channels alone cannot say "bigger"', () => {
+  emailedEvent()
+  expect(say('claude', hit(post('a'), 'bigger', 90))).toEqual(['waits_for_official'])
+  expect(say('claude', hit(post('b'), 'bigger', 90))).toEqual(['waits_for_official'])
+  expect(emails).toHaveLength(1)
+})
+
+test('an official "bigger" goes at once', () => {
+  emailedEvent()
+  wait(5)
+  const p = post('b')
+  expect(say('claude', hit(p, 'bigger', 44, { official: true }))).toEqual(['waits_for_official'])
+  expect(say('gemini', hit(p, 'bigger', 60, { official: true }))).toEqual(['email'])
+  expect(emails[1]).toStrictEqual({ eventId: 1, kind: 'bigger', title: 'כותרת 1', post: p, firstEmailAt: START, by: ['gemini'] })
+  expect(open()).toMatchObject([{ secondKind: 'bigger', firstEmailAt: START, title: 'כותרת 0' }])
+})
+
+test('"bigger" before any email becomes the first email', () => {
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('claude', hit(post('a'), 'bigger', 90, { event: 'e1' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }])
+})
+
+test('an old "bigger" is not sent', () => {
+  emailedEvent()
+  expect(say('claude', hit(post('b', 30), 'bigger', 90, { official: true }))).toEqual(['too_old'])
+  expect(kinds()).toEqual(['first'])
+})
+
+// Cleared
+
+test('one channel cannot clear, two can', () => {
+  emailedEvent()
+  const a = post('a')
+  expect(say('claude', clear(a))).toEqual(['waits_for_channel'])
+  expect(say('gemini', clear(a))).toEqual(['waits_for_channel'])
+  expect(say('claude', clear(post('b', 0, `*${a.text}*`)))).toEqual(['waits_for_channel'])
+  expect(kinds()).toEqual(['first'])
+  wait(1)
+  const b = post('b')
+  say('claude', clear(b))
+  expect(say('gemini', clear(b))).toEqual(['already_sent'])
+  expect(emails.slice(1)).toStrictEqual([
+    { eventId: 1, kind: 'cleared', title: 'כותרת 3', post: b, firstEmailAt: START, by: ['claude', 'gemini'] }])
+})
+
+test('an official all-clear needs one channel', () => {
+  emailedEvent()
+  const p = post('a')
+  say('claude', officialClear(p))
+  expect(say('gemini', officialClear(p))).toEqual(['email'])
+  expect(emails[1]).toMatchObject({ kind: 'cleared', by: ['claude', 'gemini'] })
+})
+
+test('"cleared" under the bar is no vote', () => {
+  emailedEvent()
+  expect(say('claude', officialClear(post('a'), { sure: 44 }))).toEqual(['below_bar'])
+  expect(asked).toEqual([])
+})
+
+test('"cleared" waits for the other engine', () => {
+  emailedEvent()
+  expect(say('claude', officialClear(post('a')))).toEqual(['waits_for_engine'])
+  expect(kinds()).toEqual(['first'])
+  expect(asked).toEqual(['gemini'])
+  expect(open()).toMatchObject([{ clearedAt: clock, secondKind: null }])
+})
+
+test('the other engine is off, capped or failing', () => {
+  emailedEvent()
+  unavailable.add('gemini')
+  expect(say('claude', officialClear(post('a')))).toEqual(['email'])
+  expect(emails[1]).toMatchObject({ kind: 'cleared', by: ['claude'] })
+  expect(asked).toEqual([])
+})
+
+test('the other engine is silent for 20 s', () => {
+  emailedEvent()
+  const p = post('a')
+  say('claude', officialClear(p))
+  clock += 19_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first'])
+  clock += 1000
+  settleClears(d)
+  settleClears(d)
+  expect(emails.slice(1)).toStrictEqual([
+    { eventId: 1, kind: 'cleared', title: 'כותרת 1', post: p, firstEmailAt: START, by: ['claude'] }])
+})
+
+test('the other engine fails while an all-clear waits for it', () => {
+  emailedEvent()
+  say('claude', officialClear(post('a')))
+  unavailable.add('gemini')
+  clock += 1000
+  settleClears(d)
+  expect(kinds()).toEqual(['first', 'cleared'])
+})
+
+test.each(['before', 'after'])('the other engine read the post %s and disagrees, until it clears a later post', order => {
+  emailedEvent()
+  const p = post('a')
+  if (order === 'before') sayNothing('gemini', p)
+  expect(say('claude', officialClear(p))).toEqual(['waits_for_engine'])
+  if (order === 'after') say('gemini', clear(p, { sure: 59 }))
+  expect(asked).toHaveLength(order === 'before' ? 0 : 1)
+  unavailable.add('gemini')
+  clock += 20_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first'])
+  wait(1)
+  const later = post('b')
+  sayNothing('claude', later)
+  expect(say('gemini', clear(later))).toEqual(['email'])
+  expect(emails[1]).toMatchObject({ kind: 'cleared', post: later, by: ['claude', 'gemini'] })
+})
+
+test('after a disagreement, the next all-clear waits its own 20 s', () => {
+  emailedEvent()
+  const p = post('a')
+  say('claude', officialClear(p))
+  sayNothing('gemini', p)
+  settleClears(d)
+  wait(5)
+  say('claude', officialClear(post('b')))
+  clock += 19_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first'])
+  clock += 1000
+  settleClears(d)
+  expect(kinds()).toEqual(['first', 'cleared'])
+})
+
+test('a second all-clear by the same engine does not start the 20 s again', () => {
+  emailedEvent()
+  say('claude', officialClear(post('a')))
+  clock += 15_000
+  const newest = post('b')
+  say('claude', officialClear(newest))
+  clock += 5000
+  settleClears(d)
+  expect(emails.slice(1)).toMatchObject([{ kind: 'cleared', post: newest }])
+})
+
+test('a newer all-clear that the other engine did not see as one ends the wait', () => {
+  emailedEvent()
+  say('claude', officialClear(post('a')))
+  const newest = post('b')
+  sayNothing('gemini', newest)
+  expect(say('claude', officialClear(newest))).toEqual(['waits_for_engine'])
+  expect(open()).toMatchObject([{ clearedAt: null }])
+})
+
+test('a late all-clear is still sent', () => {
+  emailedEvent()
+  wait(60)
+  const p = post('a', 50)
+  say('claude', officialClear(p))
+  say('gemini', officialClear(p))
+  expect(kinds()).toEqual(['first', 'cleared'])
+})
+
+test('clearing an event nobody was told about is silent', () => {
+  const p = post('a')
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('claude', clear(p))).toEqual(['none'])
+  expect(row('claude', p).eventId).toBe(1)
+  expect(emails).toEqual([])
+  expect(open()).toEqual([])
+})
+
+test('a clear with nothing open is ignored', () => {
+  expect(say('claude', officialClear(post('a')))).toEqual(['none'])
+  expect(open()).toEqual([])
+  expect(asked).toEqual([])
+})
+
+test('never a third email', () => {
+  emailedEvent()
+  say('claude', hit(post('a'), 'bigger', 90, { official: true }))
+  expect(say('claude', officialClear(post('a')))).toEqual(['already_sent'])
+  expect(say('claude', hit(post('a'), 'bigger', 90, { official: true }))).toEqual(['already_sent'])
+  expect(kinds()).toEqual(['first', 'bigger'])
+})
+
+test('a "bigger" ends an all-clear that waits', () => {
+  emailedEvent()
+  say('claude', officialClear(post('a')))
+  say('claude', hit(post('b'), 'bigger', 90, { official: true }))
+  clock += 20_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first', 'bigger'])
+})
+
+test('one broken all-clear does not stop the others, and is tried again', () => {
+  emailedEvent('north')
+  emailedEvent('center')
+  say('claude', officialClear(post('a'), { event: 'e1' }), officialClear(post('a'), { event: 'e2', area: 'center' }))
+  const { queueEmail } = d
+  d.queueEmail = r => {
+    if (r.eventId === 1) throw new Error('stop')
+    queueEmail(r)
+  }
+  clock += 20_000
+  expect(() => settleClears(d)).not.toThrow()
+  expect(emails.slice(2)).toMatchObject([{ eventId: 2, kind: 'cleared' }])
+  d.queueEmail = queueEmail
+  settleClears(d)
+  expect(emails.slice(3)).toMatchObject([{ eventId: 1, kind: 'cleared' }])
+})
+
+// The cap
+
+// Five emails now, the first about a post of 20 minutes ago.
+function fillTheHour() {
+  const areas: Area[] = ['north', 'west_bank', 'gaza_border', 'east', 'center']
+  for (const area of areas) say('claude', hit(post('a', area === 'north' ? 20 : 0), 'new', 90, { area }))
+  expect(emails).toHaveLength(5)
+}
+
+test('the sixth email in an hour is held, and a later related post can send it', () => {
+  fillTheHour()
+  wait(59)
+  expect(say('claude', hit(post('b'), 'new', 90))).toEqual(['capped'])
+  expect(emails).toHaveLength(5)
+  expect(caps).toBe(1)
+  expect(open().at(-1)).toMatchObject({ id: 6, waiting: false, firstEmailAt: null })
+  wait(2)
+  expect(say('claude', hit(post('b'), 'same', 90, { event: 'e6' }))).toEqual(['email'])
+  expect(emails.at(-1)).toMatchObject({ eventId: 6, kind: 'first' })
+})
+
+test('the eleventh email in a day is held', () => {
+  for (let i = 0; i < 10; i++) {
+    if (i) wait(150)
+    emailedEvent()
+  }
+  wait(30)
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'center' }))).toEqual(['capped'])
+  expect(caps).toBe(1)
+  expect(open().at(-1)).toMatchObject({ firstEmailAt: null })
+  wait(61)
+  expect(say('claude', hit(post('b'), 'same', 90, { area: 'center' }))).toEqual(['email'])
+})
+
+test('two weak reports held by the cap are not forgotten', () => {
+  fillTheHour()
+  wait(45)
+  say('claude', hit(post('a'), 'new', 40, { area: 'north' }))
+  const [first, held] = [post('b'), post('c')]
+  say('claude', hit(first, 'new', 40, { area: 'north' }), hit(held, 'same', 40))
+  expect(caps).toBe(2)
+  wait(15)
+  expect(open().filter(e => e.firstEmailAt === null)).toMatchObject([{ waiting: false }])
+})
+
+test('a held all-clear calls onCap once', () => {
+  fillTheHour()
+  say('claude', officialClear(post('b')))
+  clock += 20_000
+  settleClears(d)
+  settleClears(d)
+  expect(caps).toBe(1)
+  expect(emails).toHaveLength(5)
+  expect(open()).toHaveLength(5)
+  expect(open().every(e => e.secondKind === null && e.clearedAt === null)).toBe(true)
+  wait(60)
+  expect(say('gemini', officialClear(post('b')))).toEqual(['email'])
+})
+
+// Saving
+
+test('every post asked about is logged and leaves the queue of that engine', () => {
+  const [listed, unlisted, notAsked] = [post('a'), post('a'), post('a')]
+  const asked = clock
+  clock += 4000
+  applyAnswer(d, { by: 'claude', askedAt: asked, posts: [listed, unlisted], hits: [hit(listed, 'new', 90, { official: true })] })
+  expect(row('claude', listed)).toStrictEqual({
+    by: 'claude', source: 'a', postId: '0', kind: 'new', area: 'north', when: 'now', sure: 90, title: 'כותרת 0', official: true,
+    eventId: 1, outcome: 'email', askedAt: asked, answeredAt: clock,
+  })
+  expect(row('claude', unlisted)).toStrictEqual({
+    by: 'claude', source: 'a', postId: '1', kind: null, area: 'unknown', when: 'unclear', sure: 0, title: '', official: false,
+    eventId: null, outcome: 'none', askedAt: asked, answeredAt: clock,
+  })
+  expect(s.queued('claude')).toEqual([notAsked])
+  expect(s.queued('gemini')).toHaveLength(3)
+})
+
+test('the kind an engine gave is logged, not what it became', () => {
+  emailedEvent()
+  const p = post('b')
+  say('claude', hit(p, 'new', 90))
+  expect(row('claude', p)).toMatchObject({ kind: 'new', outcome: 'waits_for_official' })
+})
+
+test('the first of two hits for one post counts', () => {
+  const p = post('a')
+  applyAnswer(d, { by: 'claude', askedAt: clock, posts: [p], hits: [hit(p, 'new', 10), hit(p, 'new', 90)] })
+  expect(row('claude', p).outcome).toBe('below_bar')
+  expect(emails).toEqual([])
+})
+
+test('a crash in the middle saves nothing', () => {
+  emailedEvent()
+  const about = [post('a'), post('b')]
+  d.queueEmail = () => { throw new Error('stop') }
+  // The all-clear is decided before the new event breaks.
+  expect(() => say('claude', officialClear(about[0]!), hit(about[1]!, 'same', 90, { area: 'center' }))).toThrow('stop')
+  expect(open()).toMatchObject([{ id: 1, clearedAt: null }])
+  expect(s.answerFor('claude', about[0]!)).toBeNull()
+  expect(s.queued('claude')).toEqual(about)
+  expect(asked).toEqual([])
+})
+
+test('onCap is not called when nothing was saved', () => {
+  fillTheHour()
+  vi.spyOn(s, 'leaveQueue').mockImplementation(() => { throw new Error('stop') })
+  expect(() => say('claude', hit(post('b'), 'bigger', 90, { official: true }))).toThrow('stop')
+  expect(caps).toBe(0)
+})
+
+test('askNow and onCap come after everything is saved', () => {
+  emailedEvent()
+  const p = post('a')
+  d.askNow = () => { expect(s.queued('claude')).toEqual([]); asked.push('gemini') }
+  say('claude', officialClear(p))
+  expect(asked).toEqual(['gemini'])
+})
+
+test('a restart between any two steps loses nothing', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'alert-'))
+  const restart = () => { d = { ...d, store: s = new Store(join(folder, 'alert.db')) } }
+  try {
+    restart()
+    say('claude', hit(post('a'), 'new', 40))
+    restart()
+    say('gemini', hit(post('b'), 'new', 50))
+    expect(kinds()).toEqual(['first'])
+    restart()
+    const p = post('a')
+    say('claude', clear(p))
+    restart()
+    say('claude', clear(post('b')))
+    expect(kinds()).toEqual(['first'])
+    restart()
+    clock += 20_000
+    settleClears(d)
+    expect(kinds()).toEqual(['first', 'cleared'])
+    restart()
+    settleClears(d)
+    expect(kinds()).toEqual(['first', 'cleared'])
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+// Anything an engine can say, in any order
+
+test('2,000 random runs keep the limits and lose no strong report', () => {
+  const random = mulberry32(20261222)
+  const below = (n: number) => Math.floor(random() * n)
+  const pick = <T>(from: readonly T[]): T => from[below(from.length)]!
+  const seen = new Set<Outcome>()
+  const lost: object[] = []
+
+  for (let run = 0; run < 2000; run++) {
+    s = new Store(':memory:')
+    d = { ...d, store: s }
+    emails = []
+    const at: number[] = []                       // when each email went out
+    const count = () => { while (at.length < emails.length) at.push(clock) }
+    const known: Post[] = []
+
+    for (let step = 0; step < 8; step++) {
+      clock += below(3) ? below(MINUTE) : below(25 * MINUTE)
+      unavailable = new Set(below(4) ? [] : [pick(['claude', 'gemini'] as const)])
+      const about = new Set<Post>()
+      for (let i = 1 + below(3); i > 0; i--) {
+        if (!known.length || below(2)) known.push(post(pick(['a', 'b', 'c']), below(8) ? below(10) : below(60), pick(['ירי', 'ירי!', 'חדירה', 'חזלש'])))
+        about.add(below(2) ? known.at(-1)! : pick(known))
+      }
+      const by: By = below(12) ? pick(['claude', 'gemini'] as const) : 'words'
+      const hits = [...about].filter(() => below(8)).map(p => hit(p, pick(['new', 'new', 'same', 'bigger', 'cleared'] as const), pick([20, 35, 50, 70, 90]), {
+        event: pick([null, `e${1 + below(6)}`, `e${1 + below(6)}`, `p${below(4)}`]),
+        area: pick(['north', 'north', 'west_bank', 'gaza_border', 'east', 'center', 'unknown'] as const),
+        when: pick(['now', 'now', 'now', 'earlier', 'unclear'] as const satisfies readonly When[]), official: !below(3),
+      }))
+      applyAnswer(d, { by, askedAt: clock, posts: [...about], hits })
+      count()
+
+      for (const h of hits) {
+        const { outcome, eventId } = row(by, h.post)
+        seen.add(outcome)
+        // A strong fresh report either belongs to an event people were told about, or was held by the cap.
+        const strong = h.kind !== 'cleared' && (by === 'words' || (h.when === 'now' && h.sure >= BARS[by]))
+        if (strong && clock - h.post.at < 30 * MINUTE && outcome !== 'capped'
+          && !emails.some(e => e.eventId === eventId && e.kind === 'first')) lost.push({ run, step, ...h })
+      }
+      if (below(2)) {
+        clock += below(25_000)
+        settleClears(d)
+        count()
+      }
+    }
+
+    const perEvent = new Map<number, string[]>()
+    for (const e of emails) perEvent.set(e.eventId, [...perEvent.get(e.eventId) ?? [], e.kind])
+    for (const kinds of perEvent.values()) expect(['first', 'first bigger', 'first cleared']).toContain(kinds.join(' '))
+    for (const t of at) {
+      expect(at.filter(other => other <= t && other > t - HOUR).length).toBeLessThanOrEqual(5)
+      expect(at.filter(other => other <= t && other > t - 24 * HOUR).length).toBeLessThanOrEqual(10)
+    }
+  }
+  expect(lost).toEqual([])
+  // The runs reached every way an answer can end.
+  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'too_old',
+    'waits_for_channel', 'waits_for_engine', 'waits_for_official'])
+}, 20_000)
+
+// A small seeded generator, so that a failing run can be repeated.
+function mulberry32(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
