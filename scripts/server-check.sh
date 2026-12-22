@@ -13,7 +13,18 @@ exec 2>/dev/null
 
 tmp=$(mktemp -d) || { echo 'temporary folder: failed'; exit 1; }
 trap 'rm -rf "$tmp"' EXIT
-trap 'exit 130' HUP INT TERM
+
+# Stops the script at once, and whatever limited() is running.
+child=
+stop() {
+  if [ -n "$child" ]; then
+    kill -TERM "$child"
+    sleep 1
+    kill -KILL -- "-$child" "$child"
+  fi
+  exit 130
+}
+trap stop HUP INT TERM
 mkdir "$tmp/empty"
 
 export DISABLE_AUTOUPDATER=1
@@ -25,12 +36,45 @@ seconds_since() {
   echo "$((ms / 1000)).$((ms % 1000 / 100)) s"
 }
 
+# limited SETUP SECONDS PROGRAM...: runs the program with a time limit, after
+# SETUP has prepared its environment. timeout gives it a process group of its
+# own, which Ctrl-C does not reach, so it runs in the background: the shell can
+# then handle the interrupt while waiting, and stop() ends the group.
+limited() {
+  local setup=$1 code
+  shift
+  (
+    "$setup"
+    exec timeout -k 5 "$@"
+  ) <&0 &
+  child=$!
+  wait "$child"
+  code=$?
+  child=
+  return "$code"
+}
+
+keep_env() { :; }
+
+# Leaves only what the service will pass to Claude. Unlike `env -i`, this never
+# puts the token in a command's arguments.
+service_env() {
+  local name
+  for name in $(compgen -e); do
+    case $name in
+      PATH | HOME | LANG | CLAUDE_CONFIG_DIR | CLAUDE_CODE_OAUTH_TOKEN | DISABLE_AUTOUPDATER) ;;
+      *) unset "$name" ;;
+    esac
+  done
+}
+
 # Prints only the version number, whatever else the program says.
-version_of() {
-  command -v "$1" >/dev/null || { echo missing; return; }
+print_version() {
+  command -v "$1" >/dev/null || { echo "$1: missing"; return; }
   local version
-  version=$(timeout -k 5 30 "$1" --version </dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
-  echo "${version:-failed}"
+  limited keep_env 30 "$1" --version </dev/null >"$tmp/version"
+  version=$(grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' "$tmp/version" | head -n 1)
+  echo "$1: ${version:-failed}"
 }
 
 check_source() {
@@ -56,23 +100,22 @@ check_source() {
   rm -f "$tmp/page"
 }
 
-# The same flags the service will use. The API key variables are dropped because
-# the service won't have them: it must work with the signed-in plan.
+# The same flags and environment the service will use, so that it passes only if
+# Claude works there with the signed-in plan.
 check_claude() {
   command -v claude >/dev/null || { echo 'claude answer: failed'; return; }
   local start code
+  printf 'Reply with ok true' >"$tmp/prompt"
+  cd "$tmp/empty" || return
   start=$(now_ms)
-  (
-    cd "$tmp/empty" || exit 1
-    printf 'Reply with ok true' |
-      env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN timeout -k 5 30 claude -p \
-        --model claude-haiku-5-5 --effort low --max-budget-usd 0.02 \
-        --system-prompt 'Answer in the requested format.' \
-        --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence \
-        --json-schema '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}' \
-        --output-format json
-  ) >"$tmp/claude" 2>&1
+  limited service_env 30 claude -p \
+    --model claude-haiku-5-5 --effort low --max-budget-usd 0.02 \
+    --system-prompt 'Answer in the requested format.' \
+    --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence \
+    --json-schema '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}' \
+    --output-format json <"$tmp/prompt" >"$tmp/claude" 2>&1
   code=$?
+  cd - >/dev/null || return
   if [ "$code" -eq 0 ] && grep -qE '"is_error": *false' "$tmp/claude" &&
     grep -qE '"subtype": *"success"' "$tmp/claude"; then
     echo "claude answer: ok $(seconds_since "$start")"
@@ -90,30 +133,34 @@ check_gemini() {
     echo 'gemini answer: skipped'
     return
   fi
-  local url start status code
+  local url start response status body code
   url=${gemini_url//\\/\\\\}
   url=${url//\"/\\\"}
   start=$(now_ms)
   # The address goes in on standard input, so it never shows in the process list.
-  status=$(printf 'url = "%s"\n' "$url" |
-    curl -q -sS -g -L -m 60 -K - -o "$tmp/gemini" -w '%{http_code}' \
+  # The answer stays in memory: an error page can repeat the address.
+  response=$(printf 'url = "%s"\n' "$url" |
+    curl -q -sS -g -L -m 60 -K - -w '\n%{http_code}' \
       -H 'Content-Type: application/json' \
       -H 'Accept: application/json, text/event-stream' \
       --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_gemini","arguments":{"prompt":"Reply with ok","system_instruction":"Answer with one word.","model":"gemini-3.5-flash-lite","temperature":0,"max_output_tokens":2000}}}')
   code=$?
+  status=${response##*$'\n'}
+  body=${response%$'\n'*}
+  has() { printf '%s' "$body" | grep -q "$@"; }
   case $status in
     401 | 403 | 404) echo 'gemini answer: refused' ;;
     429 | 503) echo 'gemini answer: busy' ;;
     200)
       if [ "$code" -ne 0 ]; then
         echo 'gemini answer: failed'
-      elif grep -qE '"isError": *true' "$tmp/gemini"; then
-        if grep -qiE 'high demand|overloaded|rate.?limit|quota|RESOURCE_EXHAUSTED|UNAVAILABLE' "$tmp/gemini"; then
+      elif has -E '"isError": *true'; then
+        if has -iE 'high demand|overloaded|rate.?limit|quota|RESOURCE_EXHAUSTED|UNAVAILABLE'; then
           echo 'gemini answer: busy'
         else
           echo 'gemini answer: failed'
         fi
-      elif grep -qE '"result"' "$tmp/gemini" && grep -qE '"text": *"' "$tmp/gemini"; then
+      elif has -E '"result"' && has -E '"text": *"'; then
         echo "gemini answer: ok $(seconds_since "$start")"
       else
         echo 'gemini answer: failed'
@@ -123,7 +170,7 @@ check_gemini() {
   esac
 }
 
-echo "node: $(version_of node)"
+print_version node
 
 for channel in lelotsenzura hallelbittonrosen moriahdoron israel1 newsil N12chat ynetalerts abualiexpress; do
   check_source "$channel" tgme_widget_message_wrap "https://t.me/s/$channel"
@@ -131,6 +178,6 @@ done
 check_source ynet-site '<item>' 'https://www.ynet.co.il/Integration/StoryRss1854.xml'
 check_source reuters '<item>' 'https://news.google.com/rss/search?q=site:reuters.com+(Israel+OR+Israeli)+when:1d&hl=en-US&gl=US&ceid=US:en'
 
-echo "claude: $(version_of claude)"
+print_version claude
 check_claude
 check_gemini
