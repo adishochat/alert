@@ -1,0 +1,1 @@
+Answer with JSON only, no other text, in this shape: {"hits":[{"id":0,"kind":"new","event":null,"area":"north","when":"now","sure":80,"title":"…","official":false}]}
