@@ -90,10 +90,28 @@ test('plainText decodes entities once and keeps the ones it does not know', () =
     .toBe('&lt; <b> "\'\'! אא \u200f\u200e &nosuch; &#1114112; a & b')
 })
 
+test('plainText keeps a surrogate entity as written', () => {
+  expect(plainText('&#xD800; &#55296; &#xDFFF; &#xD7FF; &#xE000;')).toBe('&#xD800; &#55296; &#xDFFF; \ud7ff \ue000')
+})
+
 test('plainText keeps a bare < that opens no tag', () => {
   expect(plainText('1 < 2 > 0')).toBe('1 < 2 > 0')
 })
 
 test('escapeHtml leaves no markup', () => {
   expect(escapeHtml(`<a href="x" title='y'>&</a>`)).toBe('&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;')
+})
+
+// Quadratic time would take hours at this size, so the bound can be generous.
+const huge = (piece: string) => piece.repeat(Math.ceil(5_000_000 / piece.length))
+const post = `<div data-post="x/1"><time datetime="${time}" class="time">`
+
+test('hostile markup at 5 MB is read in linear time', { timeout: 60_000 }, () => {
+  const pages = ['<a', '<br ', '</p ', '<div ', '<div class="', '<div class="js-message_text ', '<time datetime="', 'data-post="']
+    .map(piece => post + huge(piece))
+  pages.push(post + textDiv(huge('<div ')), post + textDiv(huge('<a')), post + textDiv(huge('<br ')), huge(post))
+  const began = performance.now()
+  for (const page of pages) parseTelegram('x', page)
+  for (const piece of ['<a', '<br ', '</p ', '<!', '&a', '\n ']) plainText(huge(piece))
+  expect(performance.now() - began).toBeLessThan(30_000)
 })

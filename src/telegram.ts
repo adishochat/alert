@@ -5,17 +5,19 @@ import type { Post } from './store.ts'
 export interface TelegramPage { posts: Post[]; ids: number[]; oldestAt: number | null }   // ids include text-less posts
 
 // A quoted post's class is js-message_reply_text, so it doesn't match.
-const TEXT_START = /<div\b[^>]*\bclass="[^"]*\bjs-message_text\b[^"]*"[^>]*>/
+const isText = (tag: string) => /\bjs-message_text\b/.test(/\bclass="([^"]*)"/.exec(tag)?.[1] ?? '')
 
 // An album wraps its text in two nested divs, so the closing tag is found by counting.
 function textOf(message: string): string {
-  const start = TEXT_START.exec(message)
-  if (!start) return ''
-  const inner = message.slice(start.index + start[0].length)
-  let depth = 1
-  for (const tag of inner.matchAll(/<(\/?)div\b[^>]*>/g)) {
+  let start: number | null = null
+  let depth = 0
+  for (const tag of message.matchAll(/<(\/?)div\b[^<>]*>/g)) {
+    if (start === null) {
+      if (tag[1] || !isText(tag[0])) continue
+      start = tag.index + tag[0].length
+    }
     depth += tag[1] ? -1 : 1
-    if (!depth) return plainText(inner.slice(0, tag.index))
+    if (!depth) return plainText(message.slice(start, tag.index))
   }
   return ''
 }

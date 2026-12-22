@@ -41,3 +41,16 @@ test('rss skips an item without an https link or without a title', () => {
   )
   expect(parseRss('f', xml)).toEqual([])
 })
+
+// Quadratic time would take hours at this size, so the bound can be generous.
+const huge = (piece: string) => piece.repeat(Math.ceil(5_000_000 / piece.length))
+
+test('a hostile feed at 5 MB is read in linear time', { timeout: 60_000 }, () => {
+  const feeds = ['<item>', '<item ', '<title>', '<item></item>'].map(huge)
+  for (const piece of ['<title>', '<title ', '<description>', '<description ', '<link>', '<a', '<![CDATA['])
+    feeds.push(`<item>${huge(piece)}</item>`)
+  feeds.push(`<item><title>${huge('<a')}</title></item>`)
+  const began = performance.now()
+  for (const xml of feeds) parseRss('f', xml)
+  expect(performance.now() - began).toBeLessThan(30_000)
+})
