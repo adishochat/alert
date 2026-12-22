@@ -57,24 +57,46 @@ talked-about events don't count.
 
 The same rule applies whoever the attackers and victims are. **[call]**
 
-## What subscribers get
+## The email
 
-Everything is in the subject, because that's what a phone shows. Emails and the sign-up page are in Hebrew. **[call]**
+Everything below is **[call]** unless marked. Emails and the sign-up page are in Hebrew.
+
+| Kind | Subject | Second line (preview) |
+|---|---|---|
+| First report | `🔴 דיווח: 4 חמושים ליד גבול סוריה, כוחות הוקפצו` | `לא מאומת · 13:49 · קבינט מדיני ביטחוני` |
+| It got bigger | `🔴 עדכון: מחבלים חדרו לישראל מעזה, לפי דובר צה"ל` | `עדכון למייל מ-07:14 · 07:38 · קבינט מדיני ביטחוני` |
+| False alarm | `🟢 הוסר החשש: אין חדירת מחבלים בתקוע` | `בהמשך למייל מ-17:23 · 17:36 · N12 צ'אט הכתבים` |
+| Confirm sign-up | `אישור הרשמה להתראה` | `נשארה לחיצה אחת לסיום ההרשמה` |
+
+- **Sender:** `התראה <alert@shochat.app>`. The address is **[owner]**.
+- **Subject:** a colored dot, one word for the kind, then what happened and where. At most 50 characters, so a phone's lock screen
+  should show it whole; check that on a real phone in the trial week. The word "דיווח" marks it as a report, not a fact.
+- **Second line:** whether it's confirmed, the time of the post, and who reported it. The time isn't in the subject, because the
+  phone already shows when the email arrived.
+
+**Content of a first report:**
 
 ```
-From:     התראה <alert@shochat.app>
-Subject:  🔴 לא מאומת: 4 חמושים ליד גבול סוריה, כוחות הוקפצו (13:49)
-
+[דיווח ראשוני, לא מאומת]
 4 חמושים ליד גבול סוריה, כוחות הוקפצו
-13:49 · קבינט מדיני ביטחוני (אסרף וקדוש) · [לדיווח המקורי]
+13:49 · קבינט מדיני ביטחוני
 
 "לפני זמן קצר זוהו 4 חשודים חמושים באזור גבול סוריה-ישראל,
-במרחק מאות מטרים מהגבול. כוחות רבים קפצו למקום..."
+במרחק מאות מטרים מהגבול. כוחות רבים קפצו למקום"
 
-דיווח ראשוני ולא מאומת שנשלח אוטומטית. זו לא מערכת התרעה רשמית.
-יש לפעול לפי הנחיות פיקוד העורף.
+( לדיווח המקורי )
+
+מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.
+──────────
+המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.
 [הסרה מהרשימה]
 ```
+
+- The second email has the same layout. Its label says "עדכון, אושר ממקור נוסף" or "הוסר החשש", it names the time of the first email,
+  and it ends with "לא יישלחו מיילים נוספים על האירוע הזה."
+- The confirmation email holds one sentence, one button, and a note that the link works for 48 hours and can be ignored.
+- The original words are quoted as posted, cut at about 300 characters.
+- No pictures, attachments or open and click tracking. Every email also has a plain-text version and a dark version.
 
 **How many emails per event [call]:** normally one, never more than two. The second is whichever of these comes first:
 - a false alarm: `🟢 הוסר החשש: ...`
@@ -87,24 +109,26 @@ were published eight hours later. There are no quiet hours: 7 Oct began early on
 
 ## Sign-up page
 
-`alert.shochat.app`, right to left, in the visual style of shochat.app (its day and night palette). **[call]**
+`alert.shochat.app` **[owner]**, right to left, in the visual style of shochat.app (its day and night palette). `alerts.shochat.app`
+forwards to it, because people will type both. **[call]**
 
-```
-┌──────────────────────────────────────────┐
-│                  התראה                   │
-│   מייל אחד, רק כשקורה משהו קיצוני.       │
-│                                          │
-│   [ כתובת מייל                       ]   │
-│   [              הרשמה               ]   │
-│                                          │
-│   בערך מייל בשבוע. חלק מהדיווחים         │
-│   יתבררו כשגויים, כי המהירות קודמת.      │
-│   זו לא מערכת התרעה רשמית ולא תחליף      │
-│   להנחיות פיקוד העורף.                   │
-│   באייפון עם Gmail: כדאי להשתמש          │
-│   באפליקציית Gmail כדי לקבל מיד.         │
-└──────────────────────────────────────────┘
-```
+From top to bottom **[call]**:
+1. **התראה**, and one line: "מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות."
+2. A live status line: "המערכת פעילה. בדיקה אחרונה: לפני 12 שניות".
+3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: about one email a week, and a link will be sent
+   to confirm.
+4. A sample: the subject and second line of a real alert.
+5. When an email is sent, and when it isn't, as two short lists that follow the table above.
+6. What to know: some emails will be wrong, this isn't an official warning system, the address is used only for alerts, and the code
+   is open, with a link to GitHub.
+
+| Version | What it says |
+|---|---|
+| After signing up | "נשאר צעד אחד": if the address is valid, a confirmation link was sent; check the spam folder |
+| Link clicked | "נרשמת": save the sender in contacts; on an iPhone with Gmail, use the Gmail app so emails arrive right away |
+| System down | the status line turns red and says no alerts will be sent until it's back; sign-up still works |
+| List full | "ההרשמה סגורה כרגע" |
+| Unsubscribed | "הוסרת מהרשימה", with a button to sign up again |
 
 - Signing up sends a confirmation email. The address joins the list only after its link is clicked, so nobody can sign up
   someone else. Unconfirmed addresses are deleted after 48 hours. **[call]**
