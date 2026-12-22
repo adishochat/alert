@@ -18,7 +18,8 @@ This is an open-source project in a public repository. **[owner]** License: MIT.
 
 ## Goals
 
-- Email subscribers on the first report of an extreme event, without waiting for a second source or an official statement.
+- Email subscribers on the first report of an extreme event. A clear report never waits for a second source or an official statement;
+  only a weak one does, for up to 10 minutes.
 - Stay silent otherwise. A few events a week is right; one a day, week after week, is a failure.
 - Make it obvious to the owner when the system isn't watching.
 
@@ -64,7 +65,7 @@ Everything below is **[call]** unless marked. Emails and the sign-up page are in
 | Kind | Subject | Second line (preview) |
 |---|---|---|
 | First report | `🔴 דיווח: 4 חמושים ליד גבול סוריה, כוחות הוקפצו` | `לא מאומת · 13:49 · קבינט מדיני ביטחוני` |
-| It got bigger | `🔴 עדכון: מחבלים חדרו לישראל מעזה, לפי דובר צה"ל` | `עדכון למייל מ-07:14 · 07:38 · קבינט מדיני ביטחוני` |
+| It got bigger | `🔴 עדכון: מחבלים חדרו לישראל מעזה, לפי דובר צה"ל` | `עדכון למייל מ-07:03 · 07:38 · קבינט מדיני ביטחוני` |
 | False alarm | `🟢 הוסר החשש: אין חדירת מחבלים בתקוע` | `בהמשך למייל מ-17:23 · 17:36 · N12 צ'אט הכתבים` |
 | Confirm sign-up | `אישור הרשמה להתראה` | `נשארה לחיצה אחת לסיום ההרשמה` |
 
@@ -104,8 +105,8 @@ Everything below is **[call]** unless marked. Emails and the sign-up page are in
 **How many emails per event [call]:** normally one, never more than two. The second is whichever of these comes first:
 - a false alarm: `🟢 הוסר החשש: ...`
 - it became much bigger: a suspicion turned into attackers inside Israel or a community, or attackers appeared in more places:
-  `🔴 עדכון: ...`. This one waits for a second source or an official statement, because only the first email needs speed. On
-  30 Nov 2026 a single report of a shooting vehicle inside Tekoa came nine minutes before the all-clear.
+  `🔴 עדכון: ...`. This one waits for an official statement, because only the first email needs speed. Two channels aren't enough: on
+  30 Nov 2026 two of them reported shooting inside Tekoa, two minutes apart, and minutes later it was all ruled out.
 
 No email because an event ended, was officially confirmed, or its casualties were announced. After the Hebron shooting the deaths
 were published eight hours later. There are no quiet hours: 7 Oct began early on a Saturday.
@@ -133,8 +134,9 @@ From top to bottom **[call]**:
 | List full | "ההרשמה סגורה כרגע" |
 | Unsubscribed | "הוסרת מהרשימה", with a button to sign up again |
 
-- Signing up sends a confirmation email. The address joins the list only after its link is clicked, so nobody can sign up
-  someone else. Unconfirmed addresses are deleted after 48 hours. **[call]**
+- Signing up sends a confirmation email. The address joins the list only after its link is opened and the button there is pressed,
+  so nobody can sign up someone else, and a mail scanner that opens links doesn't sign anyone up. Unconfirmed addresses are deleted
+  after 48 hours. **[call]**
 - The page gives the same answer whether or not an address is already subscribed.
 - Bot protection: Cloudflare Turnstile and a limit per IP address. **[call]**
 - Every alert has a one-click unsubscribe link. Someone who unsubscribed can sign up again.
@@ -194,7 +196,7 @@ times on their own posts:
 
 | Event | First of all | Best of ynet and Abu Ali | Gained |
 |---|---|---|---|
-| 7 Oct 2023 | 07:14 Bitton Rosen | 07:19 | 5 min |
+| 7 Oct 2023 | 07:03 Bitton Rosen | 07:19 | 16 min |
 | 18 Oct 2024, from Jordan | 11:04 Bitton Rosen | 11:14 | 10 min |
 | 23 Oct 2026, Hebron | 07:18 `newsil` | 07:26 | 8 min |
 | 30 Nov 2026, Tekoa | 17:23 `lelotsenzura` | 17:26 | 2 min |
@@ -208,7 +210,9 @@ times on their own posts:
   Reuters to add coverage, not speed.
 - Channels often copy each other, so merging reports of one event matters more here than with a few sources.
 - Each post is handled once. Later edits are ignored. Posts with no text are skipped.
-- After a restart or outage, missed posts are read. An alert goes out only if the post is less than 30 minutes old. **[call]**
+- After a restart or outage, missed posts are read. An alert goes out only if the post is less than 30 minutes old. An all-clear may
+  go out later. **[call]**
+- Fixed endings that channels add to every post, and older posts quoted inside new ones, are cut off before anything reads the text.
 - A source that fails is retried with growing gaps, up to 2 minutes.
 
 ### Judge
@@ -224,12 +228,13 @@ times on their own posts:
 | How it's reached | The one already on the server, through Claude Code (`claude -p`) | The owner's own Gemini MCP server, called directly by the service |
 | Model **[call]** | Haiku 5.5, pinned by its full name | Gemini 3.5 Flash-Lite |
 | Effort **[call]** | `low`, the lowest there is; its thinking can't be turned off | `minimal`, this model's default. The MCP has no setting for it |
-| Expected use | about 110 calls a day, about 3,000 tokens in and 600 out each | the same |
+| Expected use | about 110 calls a day, about 4,000 tokens in and 450 out each | the same |
 | Daily cap **[call]** | 400 calls | 400 calls, or 80% of Google's free daily limit if that's lower |
 
 **How they work together [call]:**
 - Each engine has its own queue and doesn't wait for the other. For each post that might matter it returns: new event, same event,
-  bigger or cleared; which event; how sure it is, 0 to 100; a short Hebrew headline; and whether an official source said it.
+  bigger or cleared; which event; the area; whether it's happening now, happened earlier, or is unclear; how sure it is, 0 to 100;
+  a short Hebrew headline; and whether an official source said it.
 - **Either engine can send an alert on its own**, as soon as it's sure enough. Neither can overrule the other. The first one to be
   sure sends the email, and event memory keeps it to one.
 - **Each engine has a dial from 0 to 100, and both start at 50. [owner]** Up means it sends on weaker reports, down means it must be
@@ -237,10 +242,11 @@ times on their own posts:
   out, while Gemini mostly answers about 90 or nothing. Starting middles: 45 for Claude, 60 for Gemini. Gemini's dial will therefore
   work in coarser steps.
 - The dials are two numbers in a settings file in this repository. Changing one takes effect with the next deploy.
-- **"Cleared" needs both engines,** if both are on and answering within 20 seconds. A wrong all-clear is worse than a late one.
+- **"Cleared" needs both engines,** if both are on and answering within 20 seconds, besides the check between channels below. A wrong
+  all-clear is worse than a late one.
 - If one engine is down or at its cap, the other carries on alone. If both are, a short, strict list of Hebrew phrases such as
   "חדירת מחבלים" decides. An outage must not mean silence.
-- An engine that calls something new, when the other opened an event while it was reading, is treated as talking about that event.
+- A post that already belongs to an event stays with it, whatever the second engine to read it calls it.
 
 Averaging the two scores was rejected. In the test Gemini missed the 9 Dec border report once while Claude caught it, and an average
 would have lost that alert. The cost is that each engine's mistakes get through. That's what the engine's name in the email and the
@@ -256,26 +262,31 @@ answer, even when it arrives later, and a report command lists for each alert wh
 - While an event is open, at most one call a minute per engine. After 250 calls in a day, one every 5 minutes, so the last 150 last
   for 12 hours. Posts with a phrase from the strict list skip that wait.
 - At the cap an engine stops until midnight, and the owner gets one notice.
-- Each Claude call also has a hard stop at the equivalent of $0.02. A normal call is about $0.0006 at list prices. Nothing is charged:
+- Each Claude call also has a hard stop at the equivalent of $0.02. A normal call is about $0.0007 at list prices. Nothing is charged:
   it comes out of the plan's allowance.
 
-**Measured on 22 Dec 2026,** in a cloud workspace and not on the server. The wording changed between runs and was written with these
-events in mind, so only the replay proves it.
+**Measured on 22 Dec 2026,** in a cloud workspace and not on the server, with the final instructions. Claude read what all eight channels
+posted around the six showcased and tested events, minute by minute, and seven stretches of ordinary days from five channels. It was
+one run, and the instructions were written with these posts in mind, so only the replay proves it.
 
-| | Claude, low effort | Gemini 3.5 Flash-Lite |
-|---|---|---|
-| Six events that should send | All six with each of the last two wordings. The 9 Dec border report is the weakest: 55, then 45, exactly at the bar. Earlier wordings gave it 35 to 55 | Five of six, each tried once. The sixth, the 9 Dec border report, was caught twice and then missed with the second-last wording |
-| The three quiet events tested | No email, every time | Would have sent 16 Dec Yitzhar, both times |
-| Time per call | 2 to 6 s | 8 to 38 s, partly the workspace's own delay. Measure it from the server |
-| Failed calls | None | 2 of 11, Google busy |
+| | Sent by Claude alone, under the rules here |
+|---|---|
+| 7 Oct 2023 | 07:03, and "bigger" at 07:53 with the army's statement |
+| 18 Oct 2024, from Jordan | 11:04 |
+| 23 Oct 2026, Hebron | 07:18 |
+| 30 Nov 2026, Tekoa | 17:23, and the all-clear at 17:32 |
+| 4 Dec 2026, Golan | 13:49 |
+| 9 Dec 2026, Syrian border | 22:23. The 21:59 report was too weak (40), and no second channel had it within 10 minutes |
+| Ordinary days | 15 Dec Qalqilya, 17 Dec Hebron gunman, 17 Dec Ramla and 20 Dec Mitzpe Dani, each on its first report. The fire near Givat Ronen, 38 minutes after Mitzpe Dani, was taken for the same event. Nothing for Yitzhar on 16 Dec, nor for the late Ariel report or the 19 Dec details, both of which an earlier wording got wrong |
 
-**Claude on nine days of ordinary posts,** with the last wording: besides the five real events, it would have sent two emails it
-shouldn't: background details about the 19 Dec warning (45), and an attack in Ariel on 16 Dec that was reported about eight hours
-later (55). The instructions need work on old news before the trial week, and the replay has to show it. Gemini hasn't been tried on
-these posts.
-
-Medium effort was no more accurate than low for Claude, and used about a quarter more output. Gemini 3.8 and 3.6 Flash gave no
-answer in four calls: busy, or over 60 seconds.
+- **The bar leaves Claude little room.** It gave the same first Golan report 75, 60, 45 and 50 in four runs with slightly different
+  wordings, and the bar is 45. When a score lands just under it, the next channel's report, three minutes later that day, still sends
+  the email.
+- **Gemini 3.5 Flash-Lite** was tried on single posts, not on whole days. With late wordings it got 7 Oct right, eight hard posts from the
+  other days right, and a mixed test of an all-clear, a new border report and old news right. It missed the 9 Dec report in three of
+  five tries. It took 5 to 38 seconds, partly the workspace's own delay, and 3 of 17 calls failed because Google was busy.
+- **Claude** took 2 to 6 seconds, and no call failed. Medium effort was no more accurate than low, and used about a quarter more
+  output. Gemini 3.8 and 3.6 Flash gave no answer in four calls: busy, or over 60 seconds.
 
 **Other rules:**
 - **Keeping Gemini free.** The models above cost nothing on Google's free tier, within a daily limit that only the owner can see in
@@ -294,10 +305,50 @@ answer in four calls: busy, or over 60 seconds.
   strangers sign up. The free way around it is to turn Claude's dial to 0 and let Gemini judge alone. This doesn't block the build or
   the opening of sign-up.
 
+### How the channels write, and the check between them
+
+The owner asked for this to follow the real events. **[owner]** It comes from everything the eight channels posted around the six
+events, read on 22 Dec 2026. The numbers are minutes after the first report by any of them. On 9 Dec most channels wrote about the
+raised alert level, not about attackers, so that evening isn't in the table.
+
+| Channel | 7 Oct | Jordan | Hebron | Tekoa | Golan | How it writes |
+|---|---|---|---|---|---|---|
+| Bitton Rosen | **0** | **0** | 7 | 4 | 48 | "ראשוני: דיווח על…", the place, "כוחות בדרך". Follow-ups start with "עדכון" or "סיכום" |
+| `lelotsenzura` | none found | 1 | 6 | **0** | 3 | A few words with no label: "צומת יהודה 2 פצועים מחבל ברח". "חזלש" when it's over |
+| Assraf & Kadosh | 17 | 42 | 23 | **0** | **0** | "לפני זמן קצר…" in full sentences, and army statements word for word |
+| `israel1` | not open yet | not open yet | 7 | 1 | 40 | The place first, then the details. Daily summaries repeat old events |
+| `newsil` | not open yet | nothing | **0** | nothing | 6 | Passes on rescue groups' reports. Much crime. "תיעוד" for footage, which comes later |
+| N12 | 28 | 9 | 9 | 1 | **0** | The reporter's name first. Many politicians' reactions |
+| ynet | 27 | 10 | 8 | 3 | 7 | One-line headlines, mostly after the army speaks |
+| Abu Ali | 16 | 13 | 113 | nothing | 89 | Arab media and analysis, usually late |
+
+- **A fresh report** says "ראשוני", "לפני זמן קצר", "כוחות בדרך", "הוקפצו" or "הפרטים בבדיקה", or just a place and what happened.
+- **Old news** says "היום בצהריים", "הבוקר", "הלילה", "פרטים חדשים", "הותר לפרסום", "סיכום" or "תיעוד", quotes politicians, or names the dead.
+- The engines get both lists and the channels' habits, and the time now, so that they can tell the two apart.
+
+**The check between channels [call]:**
+
+| The report | What happens |
+|---|---|
+| happening now, and an engine is sure enough | One channel is enough. Waiting for a second would have cost up to 6 minutes on most of these days and 16 on 7 Oct, and wouldn't have stopped the Tekoa false alarm: five channels had it within three minutes |
+| happening now but a little weak (up to 15 under the engine's bar), or its time is unclear | It waits. If a second channel reports the same event within 10 minutes, the email goes out |
+| from earlier | It never starts an alert |
+| "it got bigger" | It needs an official statement |
+| another attack in the same area, within an hour of the last report about an open event | It counts as that event getting bigger. On 7 Oct, reports came from Urim, Sderot and then the whole Gaza border; that must not become an email each |
+| an attack in another area | An event of its own. An early test merged the 9 Dec Golan report with an arrest near Efrat, and the alert would have been lost |
+| "it was a false alarm" | It needs two channels or an official statement, and both engines. On 4 Dec one channel wrote only "חזלש" at 14:09. At 14:15 it wrote that the threat wasn't over, and at 14:25 a helicopter opened fire |
+
+- The areas are the north, the West Bank, the Gaza border, the eastern border (Jordan, the Dead Sea, the Arava), and the center with
+  Jerusalem. An unknown area matches any.
+- Two channels with the same words count as one, because channels copy each other.
+- **The cost:** two separate attacks in the West Bank within an hour give one email, unless the army speaks about the second.
+- After an all-clear, a new report in that area is a new event.
+
 ### Event memory
 
 - An event stays open until 12 hours after its last related post. Related posts don't trigger another email.
 - Two sources reporting the same thing within seconds must produce one email.
+- A weak report that waits for a second channel is forgotten after 10 minutes, and doesn't slow the engines down.
 - Safety cap: at most 5 alert emails an hour and 10 a day. Reaching the cap notifies the owner. **[call]**
 - Every decision is logged with its engine, score and timings, so a bad call can be explained later. Logs are kept for 90 days.
 
@@ -331,18 +382,19 @@ the sending method.
 ## Proving it before launch
 
 **Replay:** run the judge over real past posts, in order, as if live. That's more than 14,000 posts, which would use a noticeable part
-of the plan's allowance, so ask the owner when to run it, and spread it out.
+of the plan's allowance, so ask the owner when to run it, and spread it out. Posts go in
+in groups of at most ten minutes: in longer ones the engine takes a report for old news when later posts sit beside it.
 
 | Must send | First usable report | Source |
 |---|---|---|
-| 7 Oct 2023, Gaza border | 07:14 | Bitton Rosen |
+| 7 Oct 2023, Gaza border | 07:03, shots at a car near Urim | Bitton Rosen |
 | 18 Oct 2024, from Jordan | 11:04 | Bitton Rosen |
 | 23 Oct 2026, Hebron shooting, two soldiers killed | 07:18 | `newsil` |
 | 30 Nov 2026, Tekoa (false alarm, cleared at 17:36) | 17:23 | `lelotsenzura` |
 | 4 Dec 2026, Golan | 13:49 | Assraf & Kadosh |
 | 15 Dec 2026, shots at the barrier near Qalqilya, nobody hurt | 17:25 | Bitton Rosen |
 | 20 Dec 2026, drive-by shooting near Mitzpe Dani, nobody hurt | 19:42 | Bitton Rosen |
-| 9 Dec 2026, Syrian border (false alarm, cleared next morning) | 22:23 at the latest; 21:41 was only a raised alert | `lelotsenzura` |
+| 9 Dec 2026, Syrian border (false alarm, cleared next morning) | 22:23 at the latest; 21:59, "apparently a squad", is better; 21:41 was only a raised alert | `lelotsenzura` |
 
 Either answer is fine for the shooting in Ramla on 17 Dec 2026, first reported at 21:07 as a suspected attack, for the gunman in
 Hebron the same day, and for the building burned near Givat Ronen on 20 Dec.
@@ -363,9 +415,8 @@ Hebron the same day, and for the building burned near Givat Ronen on 20 Dec.
 | 21 Dec 2026, missiles at a US base in Kuwait | abroad |
 
 **Pass:** every "must send" goes out on the first usable report or the next related post, no "must not send" goes out, and the
-whole replay of 1 Nov to 22 Dec 2026 finds no more than 30 events, about four a week, each of them inside the rule. It reports Claude alone, Gemini alone and the two together,
-and sets the middle of each dial. The builder adds past examples of the
-unclear cases in the table (a lone stabbing or ramming, a shooting with no known motive, an army raid) before running it.
+whole replay of 1 Nov to 22 Dec 2026 finds no more than 30 events, about four a week, each of them inside the rule. It reports Claude
+alone, Gemini alone and the two together, and sets the middle of each dial. The builder adds past examples of the unclear cases in the table (a lone stabbing or ramming, a shooting with no known motive, an army raid) before running it.
 
 **Then a trial week [call]:** real alerts, sent only to the owner. Public sign-up opens when the owner says so.
 
