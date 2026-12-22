@@ -1,7 +1,7 @@
 // The calls to Resend. An error is made of fixed words, the status and Resend's own name for the error, and never of
 // anything that was sent or of the free text in an answer.
 const API = 'https://api.resend.com'
-const TIMEOUT_MS = 10_000
+export const TIMEOUT_MS = 10_000                    // for a whole request
 
 export class ResendError extends Error {
   status: number | null                             // null = no clear answer: Resend may or may not have done it
