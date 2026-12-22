@@ -19,7 +19,7 @@ This is an open-source project in a public repository. **[owner]** License: MIT.
 ## Goals
 
 - Email subscribers on the first report of an extreme event, without waiting for a second source or an official statement.
-- Stay silent otherwise. About one event a week is right; one a day is a failure.
+- Stay silent otherwise. A few events a week is right; one a day, week after week, is a failure.
 - Make it obvious to the owner when the system isn't watching.
 
 ## Non-goals
@@ -47,7 +47,7 @@ talked-about events don't count.
 |---|---|
 | Suspected or confirmed infiltration into Israel or a community | Warnings, raised alert levels, or orders to stay inside or not leave a community, when no attack or infiltration is suspected to be under way **[owner]** |
 | Armed people approaching the border from outside | Fighting inside Gaza, Lebanon or Syria away from the border, including near Gaza's yellow line **[call]** |
-| A shooting attack, or an attack by more than one person | Stone throwing **[call]** |
+| A shooting attack, or an attack by more than one person, even if nobody was hurt or the attackers fled **[owner]** | Stone throwing **[call]** |
 | A lone stabbing or ramming, only if people are reported killed within an hour **[call]** | Any other lone stabbing or ramming **[call]** |
 | | A post that says only "attack" (פח"ע) and not what kind, even with someone badly hurt. Wait for the next post, from any source, that says what kind. In the real attacks tested that took one to two minutes **[call]** |
 | Any other attack with people killed or badly hurt | A crash or ramming reported as probably not an attack |
@@ -118,7 +118,7 @@ forwards to it, because people will type both. **[call]**
 From top to bottom **[call]**:
 1. **התראה**, and one line: "מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות."
 2. A live status line: "המערכת פעילה. בדיקה אחרונה: לפני 12 שניות".
-3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: about one email a week, and a link will be sent
+3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: usually a few emails a week, and a link will be sent
    to confirm.
 4. A sample: the subject and second line of a real alert.
 5. When an email is sent, and when it isn't, as two short lists that follow the table above.
@@ -264,10 +264,15 @@ events in mind, so only the replay proves it.
 
 | | Claude, low effort | Gemini 3.5 Flash-Lite |
 |---|---|---|
-| The six must-send events below | All six, in one run of the final wording. The 9 Dec border report scores lowest, 35 to 55, 55 with the final wording, so it would have missed the bar in some earlier runs | Five of six, each tried once. The sixth, the 9 Dec border report, was caught twice and then missed with the final wording |
+| Six events that should send | All six with each of the last two wordings. The 9 Dec border report is the weakest: 55, then 45, exactly at the bar. Earlier wordings gave it 35 to 55 | Five of six, each tried once. The sixth, the 9 Dec border report, was caught twice and then missed with the second-last wording |
 | The three quiet events tested | No email, every time | Would have sent 16 Dec Yitzhar, both times |
 | Time per call | 2 to 6 s | 8 to 38 s, partly the workspace's own delay. Measure it from the server |
 | Failed calls | None | 2 of 11, Google busy |
+
+**Claude on nine days of ordinary posts,** with the last wording: besides the five real events, it would have sent two emails it
+shouldn't: background details about the 19 Dec warning (45), and an attack in Ariel on 16 Dec that was reported about eight hours
+later (55). The instructions need work on old news before the trial week, and the replay has to show it. Gemini hasn't been tried on
+these posts.
 
 Medium effort was no more accurate than low for Claude, and used about a quarter more output. Gemini 3.8 and 3.6 Flash gave no
 answer in four calls: busy, or over 60 seconds.
@@ -335,9 +340,12 @@ of the plan's allowance, so ask the owner when to run it, and spread it out.
 | 23 Oct 2026, Hebron shooting, two soldiers killed | 07:18 | `newsil` |
 | 30 Nov 2026, Tekoa (false alarm, cleared at 17:36) | 17:23 | `lelotsenzura` |
 | 4 Dec 2026, Golan | 13:49 | Assraf & Kadosh |
+| 15 Dec 2026, shots at the barrier near Qalqilya, nobody hurt | 17:25 | Bitton Rosen |
+| 20 Dec 2026, drive-by shooting near Mitzpe Dani, nobody hurt | 19:42 | Bitton Rosen |
 | 9 Dec 2026, Syrian border (false alarm, cleared next morning) | 22:23 at the latest; 21:41 was only a raised alert | `lelotsenzura` |
 
-Either answer is fine for the shooting in Ramla on 17 Dec 2026, first reported at 21:07 as a suspected attack.
+Either answer is fine for the shooting in Ramla on 17 Dec 2026, first reported at 21:07 as a suspected attack, for the gunman in
+Hebron the same day, and for the building burned near Givat Ronen on 20 Dec.
 
 | Must not send | Why |
 |---|---|
@@ -349,32 +357,22 @@ Either answer is fine for the shooting in Ramla on 17 Dec 2026, first reported a
 | 12 Dec 2026, attackers crossing Gaza's yellow line | inside Gaza |
 | 13 Dec 2026, infiltration drill in the north | a drill |
 | 16 Dec 2026, driver hits an Israeli at Yitzhar | a lone ramming with no deaths; the army later called it an accident |
-| 19 Dec 2026, West Bank residents told not to leave their communities | a warning only |
+| 16 Dec 2026, attack in Ariel at midday, first posted at 20:48 | old by the time it was reported |
+| 19 Dec 2026, West Bank residents told not to leave their communities, and the details published at 14:50 | a warning only |
 | 20 Dec 2026, armed men near Gaza's yellow line | inside Gaza |
 | 21 Dec 2026, missiles at a US base in Kuwait | abroad |
 
 **Pass:** every "must send" goes out on the first usable report or the next related post, no "must not send" goes out, and the
-whole replay of 1 Nov to 22 Dec 2026 finds no more than 8 events, about one a week. It reports Claude alone, Gemini alone and the two together,
+whole replay of 1 Nov to 22 Dec 2026 finds no more than 30 events, about four a week, each of them inside the rule. It reports Claude alone, Gemini alone and the two together,
 and sets the middle of each dial. The builder adds past examples of the
 unclear cases in the table (a lone stabbing or ramming, a shooting with no known motive, an army raid) before running it.
 
 **Then a trial week [call]:** real alerts, sent only to the owner. Public sign-up opens when the owner says so.
 
-## Open question for the owner
-
-**Should an attack that hurt nobody send an email?** Under the rule as written it does. Claude read nine days of posts, to 22 Dec 2026,
-from five of the channels, and alone would have sent about five emails, not the one a week this is meant to be:
-
-| Event | The report said |
-|---|---|
-| 15 Dec, shots at the security barrier near Qalqilya | no one hurt, the attacker fled |
-| 17 Dec, a gunman shooting at electric company workers in Hebron | nothing about injuries |
-| 17 Dec, Ramla shooting, suspected attack | medics on the way |
-| 20 Dec, drive-by shooting near Mitzpe Dani | no injuries reported |
-| 20 Dec, attackers burned a building near Givat Ronen | no one hurt, they fled |
-
-Recommendation: don't send when the report itself says nobody was hurt, unless attackers are inside a community or crossed a border.
-That leaves two of the five. Until the owner answers, the rule stays as it is.
+**Expected number of emails.** Claude read nine days of posts, to 22 Dec 2026, from five of the channels, and alone would have sent
+about five emails: shots at the barrier near Qalqilya (15 Dec), a gunman in Hebron and the Ramla shooting (17 Dec), and a drive-by
+shooting near Mitzpe Dani and a building burned near Givat Ronen (20 Dec). Three of the five hurt nobody. The owner was asked whether
+those should send, and wants them to. **[owner]**
 
 ## Build order
 
