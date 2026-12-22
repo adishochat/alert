@@ -1,0 +1,99 @@
+import { readFileSync } from 'node:fs'
+import { parseEnv } from 'node:util'
+import { expect, test } from 'vitest'
+import { hhmm } from '../src/clock.ts'
+import { makeLog } from '../src/log.ts'
+import { readSettings, secretsOf } from '../src/settings.ts'
+
+const resend = {
+  MAIL_MODE: 'resend', MAIL_FROM: 'Alert <alert@example.com>', OWNER_EMAIL: 'owner@example.com',
+  RESEND_API_KEY: 'k-123', RESEND_DOMAIN_ID: 'domain-1', RESEND_SEGMENT_ID: 'segment-1',
+}
+
+function logged(secrets: string[], fields: Record<string, unknown>): string {
+  const lines: string[] = []
+  makeLog(secrets, l => lines.push(l))('read failed', fields)
+  expect(lines).toHaveLength(1)
+  return lines[0]!
+}
+
+test('an empty environment gives a safe local setup', () => {
+  expect(readSettings({})).toMatchObject({ dbPath: 'data/alert.db', host: '127.0.0.1', port: 4400, mailMode: 'log', claudeBin: 'claude', geminiMcpUrl: '' })
+})
+
+test('every setting is read from its own name', () => {
+  const env = { ...resend, ALERT_DB: 'x.db', HOST: '0.0.0.0', PORT: '8080', MONITOR_URL: 'https://monitor.example/ping', CLAUDE_BIN: '/opt/claude', GEMINI_MCP_URL: 'https://gemini.example/mcp' }
+  expect(readSettings(env)).toEqual({
+    dbPath: 'x.db', host: '0.0.0.0', port: 8080, mailMode: 'resend', mailFrom: 'Alert <alert@example.com>', ownerEmail: 'owner@example.com',
+    resendApiKey: 'k-123', resendDomainId: 'domain-1', resendSegmentId: 'segment-1', monitorUrl: 'https://monitor.example/ping',
+    claudeBin: '/opt/claude', geminiMcpUrl: 'https://gemini.example/mcp',
+  })
+})
+
+test('an empty value turns an engine off and is otherwise like unset', () => {
+  expect(readSettings({ ALERT_DB: '', HOST: '', PORT: '', MAIL_MODE: '', CLAUDE_BIN: '', GEMINI_MCP_URL: '' }))
+    .toMatchObject({ dbPath: 'data/alert.db', host: '127.0.0.1', port: 4400, mailMode: 'log', claudeBin: '', geminiMcpUrl: '' })
+})
+
+test('resend mode names every missing setting and no value', () => {
+  expect(() => readSettings({ MAIL_MODE: 'resend', RESEND_API_KEY: 'k-123' }))
+    .toThrow(/^Missing settings: MAIL_FROM, OWNER_EMAIL, RESEND_DOMAIN_ID, RESEND_SEGMENT_ID$/)
+  expect(() => readSettings({ ...resend, RESEND_API_KEY: '' })).toThrow(/^Missing settings: RESEND_API_KEY$/)
+})
+
+test.each(['0', '65536', '80.5', '1e3', ' 80', 'http'])('the port %j is refused without showing it', port => {
+  expect(() => readSettings({ PORT: port })).toThrow(/^PORT must be a whole number from 1 to 65535$/)
+})
+
+test('an unknown mail mode is refused without showing it', () => {
+  expect(() => readSettings({ MAIL_MODE: 'send' })).toThrow(/^MAIL_MODE must be log or resend$/)
+})
+
+test('the example file reads like an empty environment, apart from its sample sender', () => {
+  const example = parseEnv(readFileSync(new URL('../.env.example', import.meta.url), 'utf8'))
+  expect(readSettings(example as Record<string, string>)).toEqual({ ...readSettings({}), mailFrom: 'Alert <alert@example.com>' })
+  expect(Object.keys(example).sort()).toEqual(['ALERT_DB', 'CLAUDE_BIN', 'GEMINI_MCP_URL', 'HOST', 'MAIL_FROM', 'MAIL_MODE', 'MONITOR_URL',
+    'OWNER_EMAIL', 'PORT', 'RESEND_API_KEY', 'RESEND_DOMAIN_ID', 'RESEND_SEGMENT_ID'])
+})
+
+test('keys, secret addresses and ids are secrets, the sender is not', () => {
+  const settings = readSettings({ ...resend, MONITOR_URL: 'https://monitor.example/ping', GEMINI_MCP_URL: 'https://gemini.example/mcp' })
+  expect(secretsOf(settings).sort()).toEqual(['domain-1', 'https://gemini.example/mcp', 'https://monitor.example/ping', 'k-123', 'owner@example.com', 'segment-1'])
+  expect(secretsOf(readSettings({}))).toEqual([])
+})
+
+test('hhmm is Israel time in winter and summer', () => {
+  expect(hhmm(Date.parse('2026-12-04T11:49:00Z'))).toBe('13:49')
+  expect(hhmm(Date.parse('2023-10-07T04:14:00Z'))).toBe('07:14')
+  expect(hhmm(Date.parse('2026-12-03T22:05:00Z'))).toBe('00:05')
+})
+
+test('a log line is JSON with the event and its fields', () => {
+  expect(JSON.parse(logged([], { source: 'n12', count: 2 }))).toEqual({ event: 'read failed', source: 'n12', count: 2 })
+})
+
+test('the log hides secrets anywhere in a line, also inside an error', () => {
+  const line = logged(['s3cret-path'], { error: new Error('GET https://x/s3cret-path') })
+  expect(line).toContain('[hidden]')
+  expect(line).not.toContain('s3cret-path')
+})
+
+test('an error keeps its message, stack, cause and code', () => {
+  const error = Object.assign(new Error('fetch failed', { cause: new Error('refused by s3cret') }), { code: 'E_NET' })
+  const line = logged(['s3cret'], { tries: [{ error }] })
+  const printed = JSON.parse(line).tries[0].error
+  expect(printed).toMatchObject({ name: 'Error', message: 'fetch failed', code: 'E_NET', cause: { message: 'refused by [hidden]' } })
+  expect(printed.stack).toContain('fetch failed')
+  expect(line).not.toContain('s3cret')
+})
+
+test('the log hides a secret that JSON escapes, in values and in names', () => {
+  const secret = 'pa"ss\\word'
+  const line = logged([secret], { note: `got ${secret}`, [secret]: 1 })
+  expect(JSON.parse(line)).toEqual({ event: 'read failed', note: 'got [hidden]', '[hidden]': 1 })
+})
+
+test('a secret inside a longer one does not leave the rest showing, and empty ones are ignored', () => {
+  const line = logged(['', 'abc', 'abc-tail'], { note: 'abc-tail and abc' })
+  expect(JSON.parse(line)).toEqual({ event: 'read failed', note: '[hidden] and [hidden]' })
+})
