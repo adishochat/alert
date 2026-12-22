@@ -235,6 +235,15 @@ unclear cases in the table (a lone stabbing or ramming, a shooting with no known
 
 **Then a trial week [call]:** real alerts, sent only to the owner. Public sign-up opens when the owner says so.
 
+## Build order
+
+1. **The alerts first [owner].** Reader, judge, event memory, mailer and health, running in their own new folder on the owner's
+   server. They pass the replay, then the trial week sends to the owner only.
+2. **Then the sign-up page [owner],** on `alert.shochat.app`, where people subscribe.
+
+**Deployment:** automatic from this repository's `main`, like the owner's other projects. The owner said "maybe" to this; the
+design recommends it, because the others already work that way. **[call]**
+
 ## Constraints
 
 - **This repository is public.** No server details, secrets, subscriber addresses or details of the owner's other apps go in
