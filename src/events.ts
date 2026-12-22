@@ -3,6 +3,9 @@ import { HOUR, MINUTE } from './clock.ts'
 import type { AnswerRow, Area, By, EmailKind, EngineName, EventRow, Kind, Outcome, Post, Store, When } from './store.ts'
 
 export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = HOUR
+// Channels go on repeating a report after it was ruled out, and engines call that `same` or `bigger`: on 30 Nov 2026 one
+// did three minutes later. After this long it's taken for a new attack.
+export const REPEATS_MS = 15 * MINUTE
 const TOO_OLD_MS = 30 * MINUTE, OTHER_ENGINE_MS = 20_000
 const HOURLY_CAP = 5, DAILY_CAP = 10
 
@@ -20,6 +23,7 @@ export interface MemoryDeps {
   askNow: (engine: EngineName) => void                   // skip the pacing wait
   queueEmail: (r: EmailRequest) => void
   onCap: () => void
+  onError?: (error: unknown) => void                     // settleClears has nobody to throw to
 }
 
 // One transaction. `afterwards` runs only once everything is saved.
@@ -49,10 +53,10 @@ export function applyAnswer(d: MemoryDeps, a: Answer): void {
 // Sends the all-clears that have waited long enough for the other engine. Everything is worked out from the store, so a
 // restart loses none. It runs every second, so whatever fails is simply tried again.
 export function settleClears(d: MemoryDeps): void {
-  ignoringErrors(() => {
+  reportingErrors(d, () => {
     for (const event of d.store.openEvents(d.now()))
       if (event.clearedAt !== null && event.secondKind === null)
-        ignoringErrors(() => inOneTurn(d, turn => settleClear(turn, event, event.clearedAt!)))
+        reportingErrors(d, () => inOneTurn(d, turn => settleClear(turn, event, event.clearedAt!)))
   })
 }
 
@@ -85,19 +89,34 @@ function strengthOf(r: Reading, hit: Hit): 'strong' | 'weak' | 'earlier' | 'belo
 // The kind can change on the way: a `new` that belongs to a known event is `same` or `bigger`.
 function eventFor(r: Reading, i: number, hit: Hit): { event: EventRow | null; kind: Kind } {
   // By the post's time, so that a slow engine still finds an event that was waiting then.
-  const open = r.d.store.openEvents(hit.post.at)
-  // The other engine may have placed this post already. A post's event is always open at the post's own time, unless it
-  // was closed; then a sure report must be able to start over.
+  const open = r.d.store.openEvents(hit.post.at).filter(event => !isOver(event, hit))
+  const known = knownEvent(r, i, hit, open)
+  if (hit.kind === 'cleared') return { event: known ?? null, kind: 'cleared' }
+  if (!known) return eventNearNew(open, hit)
+  // Nobody was told about this event, but its attack may have gone out under another one: its area was unknown until now,
+  // or its 10 minutes were over. Then it must not send a first email of its own.
+  const area = areaWith(known, hit)
+  const told = known.firstEmailAt === null && area !== 'unknown' && emailedNear(open, hit, event => event.area === area)
+  if (told) return { event: told, kind: 'bigger' }
+  return { event: known, kind: hit.kind === 'new' ? 'same' : hit.kind }
+}
+
+// The event the other engine already gave this post, or else the one the hit points at.
+function knownEvent(r: Reading, i: number, hit: Hit, open: EventRow[]): EventRow | undefined {
+  // A post's event is always open at the post's own time, unless it was closed or is over; then a sure report must be
+  // able to start over.
   const ownId = r.d.store.eventOf(hit.post)
   const own = open.find(event => event.id === ownId)
-  if (own) return { event: own, kind: hit.kind === 'new' ? 'same' : hit.kind }
+  if (own || hit.kind === 'new') return own
+  const event = hit.event === null ? open.findLast(event => fits(event.area, hit.area)) : namedEvent(r, i, open)
+  return event && fits(event.area, hit.area) ? event : undefined
+}
 
-  if (hit.kind !== 'new') {
-    const event = hit.event === null ? open.findLast(event => fits(event.area, hit.area)) : namedEvent(r, i, open)
-    if (event && fits(event.area, hit.area)) return { event, kind: hit.kind }
-    if (hit.kind === 'cleared') return { event: null, kind: 'cleared' }
-  }
-  return eventNearNew(open, hit)
+// Whether an all-clear has put the event behind us, so that this hit can't belong to it.
+function isOver(event: EventRow, hit: Hit): boolean {
+  if (event.secondKind !== 'cleared' || event.clearedAt === null || hit.kind === 'cleared') return false
+  const since = hit.post.at - event.clearedAt
+  return hit.kind === 'new' ? since > 0 : since >= REPEATS_MS
 }
 
 // Follows "p3" from post to post. Posts that name each other, or nothing real, name no event.
@@ -122,17 +141,27 @@ function fits(a: Area, b: Area): boolean {
   return a === b || a === 'unknown' || b === 'unknown'
 }
 
+// An event that stays unknown would take in every other area for hours.
+function areaWith(event: EventRow, hit: Hit): Area {
+  return event.area === 'unknown' ? hit.area : event.area
+}
+
 // 3. "New" near an open event
 
 // Reports of one attack come from many places at once, and must not become an email each.
 function eventNearNew(open: EventRow[], hit: Hit): { event: EventRow | null; kind: Kind } {
-  const emailed = open.findLast(event => event.firstEmailAt !== null && event.secondKind !== 'cleared'
-    && fits(event.area, hit.area) && apart(event.lastRelatedAt, hit.post.at) < SAME_AREA_MS)
+  const emailed = emailedNear(open, hit, event => fits(event.area, hit.area))
   if (emailed) return { event: emailed, kind: 'bigger' }
   // An unknown area isn't enough here: joining the wrong event could make an alert out of two unrelated weak reports.
-  const waiting = open.findLast(event => event.waiting && event.area === hit.area && hit.area !== 'unknown')
-  if (waiting) return { event: waiting, kind: 'same' }
+  const unsent = open.findLast(event => event.firstEmailAt === null && event.area === hit.area && hit.area !== 'unknown'
+    && apart(event.lastRelatedAt, hit.post.at) < SAME_AREA_MS)
+  if (unsent) return { event: unsent, kind: 'same' }
   return { event: null, kind: 'new' }
+}
+
+function emailedNear(open: EventRow[], hit: Hit, inArea: (event: EventRow) => boolean): EventRow | undefined {
+  return open.findLast(event => event.firstEmailAt !== null && event.secondKind !== 'cleared' && inArea(event)
+    && apart(event.lastRelatedAt, hit.post.at) < SAME_AREA_MS)
 }
 
 // 4. No email yet
@@ -228,6 +257,7 @@ function sendClear(turn: Turn, event: EventRow, votes: Vote[]): Outcome {
     eventId: event.id, kind: 'cleared', title, post, firstEmailAt: event.firstEmailAt, by: inOrder(votes.map(vote => vote.by)),
   })
   if (outcome === 'capped') stopWaiting(turn, event)
+  else turn.d.store.updateEvent(event.id, { clearedAt: post.at })
   return outcome
 }
 
@@ -257,18 +287,14 @@ function send(turn: Turn, r: EmailRequest): Outcome {
 // Adds the hit's post to the event, or opens one for it.
 function relate(turn: Turn, event: EventRow | null, hit: Hit, change: Partial<Omit<EventRow, 'id'>> = {}): number {
   const { store } = turn.d
-  const { area, title, post: { at } } = hit
+  const { at } = hit.post
   if (!event) {
     return store.insertEvent({
-      title, area, openedAt: at, lastRelatedAt: at, waiting: false, closed: false,
+      title: hit.title, area: hit.area, openedAt: at, lastRelatedAt: at, waiting: false, closed: false,
       firstEmailAt: null, clearedAt: null, secondKind: null, ...change,
     })
   }
-  store.updateEvent(event.id, {
-    lastRelatedAt: Math.max(event.lastRelatedAt, at),
-    // An event that stays unknown would take in every other area for hours.
-    area: event.area === 'unknown' ? area : event.area, ...change,
-  })
+  store.updateEvent(event.id, { lastRelatedAt: Math.max(event.lastRelatedAt, at), area: areaWith(event, hit), ...change })
   return event.id
 }
 
@@ -287,11 +313,15 @@ function inOneTurn(d: MemoryDeps, run: (turn: Turn) => void): void {
   for (const call of afterwards) call()
 }
 
-function ignoringErrors(run: () => void): void {
+function reportingErrors(d: MemoryDeps, run: () => void): void {
   try {
     run()
-  } catch {
-    // The caller tries again.
+  } catch (error) {
+    try {
+      d.onError?.(error)
+    } catch {
+      // The other events go on without the report.
+    }
   }
 }
 

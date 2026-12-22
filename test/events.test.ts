@@ -276,6 +276,77 @@ test('after an all-clear "new" is new', () => {
   expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 1, kind: 'cleared' }, { eventId: 2, kind: 'first' }])
 })
 
+// Event 1 with a first email and then an all-clear about a post of now, which is returned.
+function clearedEvent(): Post {
+  emailedEvent()
+  wait(9)
+  unavailable.add('gemini')
+  const p = post('a')
+  expect(say('claude', officialClear(p))).toEqual(['email'])
+  unavailable.clear()
+  return p
+}
+
+test('an all-clear counts from the post that gave it', () => {
+  emailedEvent()
+  wait(9)
+  const p = post('a', 3)
+  say('claude', officialClear(p))
+  clock += 20_000
+  settleClears(d)
+  expect(open()).toMatchObject([{ secondKind: 'cleared', clearedAt: p.at }])
+})
+
+// Finding the cleared event by its name, by its area, or because the other engine placed the post there.
+test.each([
+  ['same', 'name'], ['same', 'area'], ['same', 'post'], ['bigger', 'name'], ['bigger', 'area'], ['bigger', 'post'],
+] as const)('"%s" about a cleared event, found by %s, is silent for 15 minutes and then new', (kind, how) => {
+  clearedEvent()
+  const report = () => {
+    const p = post('b')
+    if (how === 'post') expect(say('gemini', clear(p, { event: 'e1' }))).toEqual(['already_sent'])
+    return hit(p, kind, 90, { event: how === 'name' ? 'e1' : null, official: true })
+  }
+  clock += 15 * MINUTE - 1000
+  expect(say('claude', report())).toEqual([kind === 'same' ? 'none' : 'already_sent'])
+  expect(kinds()).toEqual(['first', 'cleared'])
+  clock += 1000
+  expect(say('claude', report())).toEqual(['email'])
+  expect(emails[2]).toMatchObject({ eventId: 2, kind: 'first', by: ['claude'] })
+})
+
+test.each(['alone', 'after the other engine called it "same"'])('"new" a minute after an all-clear is new, %s', how => {
+  clearedEvent()
+  wait(1)
+  const p = post('b')
+  if (how !== 'alone') expect(say('claude', hit(p, 'same', 90, { event: 'e1' }))).toEqual(['none'])
+  expect(say('gemini', hit(p, 'new', 90))).toEqual(['email'])
+  expect(emails[2]).toMatchObject({ eventId: 2, kind: 'first', post: p, by: ['gemini'] })
+  // The first engine's late "same" stays with the new event.
+  expect(say('claude', hit(p, 'same', 90, { event: 'e1' }))).toEqual(['none'])
+  expect(row('claude', p).eventId).toBe(2)
+})
+
+test('a slow engine\'s "new" about a post from before the all-clear sends nothing', () => {
+  const original = post('a')
+  say('claude', hit(original, 'new', 90))
+  wait(9)
+  const clearing = post('a')
+  say('claude', officialClear(clearing))
+  clock += 20_000
+  settleClears(d)
+  expect(kinds()).toEqual(['first', 'cleared'])
+  expect(say('gemini', hit(original, 'new', 90), hit(clearing, 'new', 90))).toEqual(['none', 'none'])
+  expect(emails).toHaveLength(2)
+})
+
+test('"cleared" about a cleared event is already sent, whenever it comes', () => {
+  clearedEvent()
+  wait(60)
+  expect(say('claude', officialClear(post('b'), { event: 'e1' }))).toEqual(['already_sent'])
+  expect(say('claude', officialClear(post('b')))).toEqual(['already_sent'])
+})
+
 test('two posts in one answer about one event', () => {
   const [p0, p1] = [post('a'), post('b')]
   expect(say('claude', hit(p0, 'same', 90, { event: 'p1' }), hit(p1, 'new', 90))).toEqual(['none', 'email'])
@@ -391,6 +462,67 @@ test('an old first post opens the event silently, and the next fresh one sends',
   expect(emails).toMatchObject([{ eventId: 1, kind: 'first', post: fresh }])
 })
 
+test('a fresh "new" joins the silent event of its attack', () => {
+  say('claude', hit(post('a', 31), 'new', 90))
+  expect(say('claude', hit(post('b', 2), 'new', 90))).toEqual(['email'])
+  expect(say('claude', hit(post('c'), 'same', 90, { event: 'e1' }))).toEqual(['none'])
+  expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }])
+})
+
+test.each<[Area, number]>([['unknown', 0], ['center', 0], ['north', 29]])('"new" in %s, %d minutes later, does not join a silent event in the north', (area, minutes) => {
+  say('claude', hit(post('a', 31), 'new', 90))
+  wait(minutes)
+  expect(say('claude', hit(post('b'), 'new', 90, { area }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 2, kind: 'first' }])
+})
+
+test('"new" joins an emailed event before a silent one', () => {
+  emailedEvent()
+  wait(60)
+  const earlier = post('a')
+  clock += 1000
+  say('claude', hit(post('b'), 'new', 40))
+  say('claude', hit(earlier, 'same', 90, { event: 'e1' }))
+  const p = post('c')
+  expect(say('claude', hit(p, 'new', 90))).toEqual(['waits_for_official'])
+  expect(row('claude', p).eventId).toBe(1)
+})
+
+// One attack can hold two events when the first report didn't say where it was.
+test('an event nobody was told about joins the emailed one once its area turns out to be the same', () => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 40, { area: 'unknown' }))
+  say('claude', hit(post('b'), 'new', 90, { area: 'north' }))
+  expect(say('gemini', hit(p, 'new', 90, { area: 'north' }))).toEqual(['waits_for_official'])
+  expect(row('gemini', p).eventId).toBe(2)
+  expect(emails).toHaveLength(1)
+})
+
+test.each<Area>(['north', 'unknown'])('a waiting event whose 10 minutes are over joins the emailed one in its area (answer says %s)', area => {
+  const p = post('a')
+  say('claude', hit(p, 'new', 40))
+  wait(11)
+  say('claude', hit(post('b'), 'new', 90))
+  expect(say('gemini', hit(p, 'new', 90, { area }))).toEqual(['waits_for_official'])
+  expect(emails).toHaveLength(1)
+})
+
+test.each<Kind>(['new', 'same'])('after an all-clear, an event nobody was told about sends its own first email (%s)', kind => {
+  clearedEvent()
+  wait(1)
+  const p = post('b')
+  say('claude', hit(p, 'new', 40, { area: 'unknown' }))
+  expect(say('gemini', hit(p, kind, 90))).toEqual(['email'])
+  expect(emails[2]).toMatchObject({ eventId: 2, kind: 'first' })
+})
+
+test('an emailed event elsewhere does not swallow one nobody was told about', () => {
+  say('claude', hit(post('a'), 'new', 40, { area: 'north' }))
+  emailedEvent('center')
+  expect(say('claude', hit(post('b'), 'same', 90, { event: 'e1', area: 'unknown' }))).toEqual(['email'])
+  expect(emails).toMatchObject([{ eventId: 2 }, { eventId: 1, kind: 'first' }])
+})
+
 test('a weak report does not put a silent event back to waiting', () => {
   say('claude', hit(post('a', 31), 'new', 90))
   expect(say('claude', hit(post('b'), 'same', 40, { event: 'e1' }))).toEqual(['waits_for_channel'])
@@ -486,6 +618,14 @@ test('"cleared" waits for the other engine', () => {
   expect(kinds()).toEqual(['first'])
   expect(asked).toEqual(['gemini'])
   expect(open()).toMatchObject([{ clearedAt: clock, secondKind: null }])
+})
+
+test('"new" while an all-clear waits still belongs to the event', () => {
+  emailedEvent()
+  say('claude', officialClear(post('a')))
+  clock += 10_000
+  expect(say('claude', hit(post('b'), 'new', 90))).toEqual(['waits_for_official'])
+  expect(kinds()).toEqual(['first'])
 })
 
 test('the other engine is off, capped or failing', () => {
@@ -614,7 +754,10 @@ test('a "bigger" ends an all-clear that waits', () => {
   expect(kinds()).toEqual(['first', 'bigger'])
 })
 
-test('one broken all-clear does not stop the others, and is tried again', () => {
+test.each(['kept', 'missing', 'throwing'])('one broken all-clear does not stop the others, and is tried again (onError %s)', onError => {
+  const errors: unknown[] = []
+  if (onError === 'kept') d.onError = error => { errors.push(error) }
+  if (onError === 'throwing') d.onError = () => { throw new Error('stop too') }
   emailedEvent('north')
   emailedEvent('center')
   say('claude', officialClear(post('a'), { event: 'e1' }), officialClear(post('a'), { event: 'e2', area: 'center' }))
@@ -626,9 +769,18 @@ test('one broken all-clear does not stop the others, and is tried again', () => 
   clock += 20_000
   expect(() => settleClears(d)).not.toThrow()
   expect(emails.slice(2)).toMatchObject([{ eventId: 2, kind: 'cleared' }])
+  expect(errors).toEqual(onError === 'kept' ? [new Error('stop')] : [])
   d.queueEmail = queueEmail
   settleClears(d)
   expect(emails.slice(3)).toMatchObject([{ eventId: 1, kind: 'cleared' }])
+})
+
+test('an unreadable store is reported, not thrown', () => {
+  const errors: unknown[] = []
+  d.onError = error => { errors.push(error) }
+  vi.spyOn(s, 'openEvents').mockImplementation(() => { throw new Error('stop') })
+  expect(() => settleClears(d)).not.toThrow()
+  expect(errors).toEqual([new Error('stop')])
 })
 
 // The cap
@@ -784,11 +936,24 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
   const below = (n: number) => Math.floor(random() * n)
   const pick = <T>(from: readonly T[]): T => from[below(from.length)]!
   const seen = new Set<Outcome>()
+  const d0 = d
   const lost: object[] = []
+  const repeated: object[] = []
 
   for (let run = 0; run < 2000; run++) {
     s = new Store(':memory:')
-    d = { ...d, store: s }
+    const queueEmail = (r: EmailRequest) => {
+      // One area gets one first email for reports less than an hour apart, unless an all-clear came in between.
+      const told = s.openEvents(clock)
+      const area = told.find(e => e.id === r.eventId)!.area
+      for (const e of r.kind === 'first' && area !== 'unknown' ? told : []) {
+        const earlier = emails.find(other => other.eventId === e.id && other.kind === 'first')
+        if (earlier && e.area === area && e.secondKind !== 'cleared' && Math.abs(earlier.post.at - r.post.at) < HOUR)
+          repeated.push({ run, earlier, now: r })
+      }
+      d0.queueEmail(r)
+    }
+    d = { ...d0, store: s, queueEmail }
     emails = []
     const at: number[] = []                       // when each email went out
     const count = () => { while (at.length < emails.length) at.push(clock) }
@@ -835,6 +1000,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
     }
   }
   expect(lost).toEqual([])
+  expect(repeated).toEqual([])
   // The runs reached every way an answer can end.
   expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'too_old',
     'waits_for_channel', 'waits_for_engine', 'waits_for_official'])

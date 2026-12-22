@@ -13,7 +13,8 @@ export interface EventRow {
   waiting: boolean                                  // only weak reports so far; not an alert until a second channel has it
   closed: boolean                                   // ruled out before anyone was told about it
   firstEmailAt: number | null                       // when the first email was queued
-  clearedAt: number | null                          // since when an all-clear has waited for the other engine
+  clearedAt: number | null                          // since when an all-clear has waited for the other engine; once
+                                                    // it's sent, the time of the post that cleared the event
   secondKind: 'bigger' | 'cleared' | null
 }
 export type Kind = 'new' | 'same' | 'bigger' | 'cleared'
