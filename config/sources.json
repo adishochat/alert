@@ -1,0 +1,12 @@
+[
+  {"id": "lelotsenzura", "name": "חדשות בטחון מהשטח", "kind": "telegram", "url": "https://t.me/s/lelotsenzura", "intervalSeconds": 15, "cut": ["⭕"]},
+  {"id": "hallelbittonrosen", "name": "הלל ביטון רוזן", "kind": "telegram", "url": "https://t.me/s/hallelbittonrosen", "intervalSeconds": 15, "cut": ["בתגובה לציוץ של", "הלל ביטון רוזן בטלגרם"]},
+  {"id": "moriahdoron", "name": "קבינט מדיני ביטחוני", "kind": "telegram", "url": "https://t.me/s/moriahdoron", "intervalSeconds": 15},
+  {"id": "israel1", "name": "חדשות ישראל ללא צנזורה", "kind": "telegram", "url": "https://t.me/s/israel1", "intervalSeconds": 15, "cut": ["🚫 חדשות ישראל"]},
+  {"id": "newsil", "name": "חדשות ישראל בטלגרם", "kind": "telegram", "url": "https://t.me/s/newsil", "intervalSeconds": 15, "cut": ["לשליחת תיעוד"]},
+  {"id": "N12chat", "name": "N12 צ'אט הכתבים", "kind": "telegram", "url": "https://t.me/s/N12chat", "intervalSeconds": 15, "cut": ["@N12chat"]},
+  {"id": "ynetalerts", "name": "ynet", "kind": "telegram", "url": "https://t.me/s/ynetalerts", "intervalSeconds": 15, "cut": ["למבזק המלא"]},
+  {"id": "abualiexpress", "name": "אבו עלי אקספרס", "kind": "telegram", "url": "https://t.me/s/abualiexpress", "intervalSeconds": 15, "cut": ["כדי להגיב"]},
+  {"id": "ynet-site", "name": "ynet", "kind": "rss", "url": "https://www.ynet.co.il/Integration/StoryRss1854.xml", "intervalSeconds": 30},
+  {"id": "reuters", "name": "Reuters", "kind": "rss", "url": "https://news.google.com/rss/search?q=site:reuters.com+(Israel+OR+Israeli)+when:1d&hl=en-US&gl=US&ceid=US:en", "intervalSeconds": 120}
+]

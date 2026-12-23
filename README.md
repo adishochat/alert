@@ -1,1 +1,179 @@
 # alert
+
+A small service that reads public news sources and emails you when there is an extreme security event.
+It's meant to replace news push notifications. The emails are in Hebrew.
+
+**This is not an official warning system.** Alerts can be wrong, late or missing. A post can be false, an AI can misread
+it, and any part of the chain can be down. Follow the instructions of the official emergency services.
+
+## What it does
+
+It reads ten sources, every 15 seconds to every 2 minutes: eight public Telegram channels, a news site's feed and Google News.
+A free word check picks the posts worth a closer look. Claude and Gemini each read those, and either one can raise an alert.
+If neither can answer, a short list of strict Hebrew phrases decides.
+
+The rule it follows: **armed attackers in Israel or the West Bank, or at the border, right now.** Warnings, arrests, drills,
+old news and events abroad don't count.
+
+You get at most two emails about one event: the first report and then, if it happens, either an all-clear or an official
+word that it got much bigger. There are also caps of 5 alert emails an hour and 10 a day.
+
+The full rules are in the [design](docs/superpowers/specs/2026-12-22-alert-design.md).
+
+## What you need
+
+**You bring your own keys and sign-ins. None come with the code. Using each source, engine and mail service within its
+terms is up to you.** Read the terms: Telegram's content terms, for example, limit what may be done with its pages, and
+a Claude plan's terms describe ordinary individual use.
+
+- Linux or macOS, and Node.js 22.18 or later.
+- For Claude: [Claude Code](https://code.claude.com), installed and signed in as the user that runs the service.
+- For Gemini: an MCP server with an `ask_gemini` tool, reachable over HTTP. The service sends it one `tools/call` request
+  with `prompt`, `system_instruction`, `model`, `temperature` and `max_output_tokens`, and no handshake before it.
+- To send mail: a [Resend](https://resend.com) account with a verified sending domain and a segment (a list of contacts).
+
+One engine is enough. To try the service without sending mail, you don't need Resend at all.
+
+## What it costs
+
+The service pays for nothing itself. It would cost money only if:
+
+- Claude Code is signed in with a pay-per-use account, such as an API key;
+- extra paid usage is switched on in your Claude plan;
+- billing is on for the project of your Gemini key.
+
+Look at these three once, before you start.
+
+## Run it
+
+```sh
+npm ci
+cp .env.example .env
+npm start
+```
+
+As it comes, it's in `log` mode: it prints each alert's subject and sends nothing. Then:
+
+```sh
+curl -i localhost:4400/ready     # 200 once it has started
+curl -i localhost:4400/health    # 200 while all is well, else 503
+```
+
+`/health` answers 503, and says why in a few fixed words, when:
+
+- no source was read for 3 minutes, or for 4 hours no post was read within 5 minutes of its own time;
+- no engine is answering;
+- the last mail check failed;
+- the mail service refuses an alert, or an alert or a notice to you has waited 5 minutes to go out;
+- the database doesn't work.
+
+An engine that is on gets a small test question at the start and once an hour when there is nothing else to ask it. The test
+counts toward that engine's daily cap. The mail check runs at the start, once a day, and after a refused alert.
+
+`Ctrl-C` or `SIGTERM` stops it. What it has read is kept in the database, so a restart goes on where it stopped.
+Run one copy at a time for each database.
+
+What an automatic deployment needs to know is in [docs/deploy.md](docs/deploy.md).
+
+## Settings
+
+Settings go in `.env`, or in the environment. Never commit `.env`.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `ALERT_DB` | the database file; its folder is created for you | `data/alert.db` |
+| `HOST` | the address the web server listens on | `127.0.0.1` |
+| `PORT` | the port the web server listens on | `4400` |
+| `MAIL_MODE` | `log` prints and sends nothing; `resend` sends | `log` |
+| `MAIL_FROM` | the sender that readers see, on your verified domain | |
+| `OWNER_EMAIL` | where notices about problems go; it should also be in the segment | |
+| `RESEND_API_KEY` | the Resend API key; it needs full access | |
+| `RESEND_DOMAIN_ID` | the id of the sending domain in Resend | |
+| `RESEND_SEGMENT_ID` | the id of the segment that gets the alerts | |
+| `MONITOR_URL` | an address called once a minute while healthy, for an outside monitor; empty for none | |
+| `CLAUDE_BIN` | the Claude Code command, as a name or an absolute path; empty turns Claude off | `claude` |
+| `GEMINI_MCP_URL` | the Gemini MCP address, password included; empty turns Gemini off | |
+
+`resend` mode doesn't start without `MAIL_FROM`, `OWNER_EMAIL` and the three `RESEND_` settings.
+
+Use an outside monitor: a server that is down can't tell you so, and neither can one whose mail doesn't go out. Take one
+that waits for pings, as is common for scheduled jobs. Set it to expect a ping every minute and to alarm you after 5 minutes
+without one, by something other than this service's mail, and put its ping address in `MONITOR_URL`. The pings stop while
+`/health` answers 503.
+
+To see that mail arrives, run `npm run test-alert` in `resend` mode. It sends a made-up alert, with `בדיקת מערכת` as the
+quoted text, to your segment, and refuses if the segment has more than two contacts.
+
+## Sources
+
+The sources are in `config/sources.json`. Restart after a change. Each one has:
+
+- `id`: a short name of your own, unique. Don't give an old id to another source.
+- `name`: shown in the email. Sources with the same name, such as a channel's Telegram and site, count as one channel.
+- `kind`: `telegram` or `rss`.
+- `url`: for Telegram, the channel's public page, `https://t.me/s/<channel>`; for RSS, the feed.
+- `intervalSeconds`: how often to read it.
+- `cut`: optional. A list of texts. Each post is cut off where the first of them appears, such as a channel's fixed ending.
+
+The word check, the strict phrases and the instructions to the engines were written for Hebrew and English sources
+about Israel. They are in `src/words.ts` and `prompts/`.
+
+## The two dials
+
+Each engine has a `dial` from 0 to 100 in `config/judge.json`, and both start at 50. Higher means it sends on weaker
+reports. Lower means it must be surer. 0 turns the engine off.
+
+The same file has each engine's model, daily cap and time limit. Restart after a change.
+
+## What happened
+
+```sh
+npm run report -- 7
+```
+
+It shows the last 7 days: each alert with who raised it, both scores and how it ended, the calls and tokens of each day,
+the reports that sent nothing and why, and how long everything took. It holds titles from posts, so it's for you only.
+
+## Replay
+
+The replay runs the service's own judging over past posts, in simulated time, to see which past events would have sent an
+email, how fast, and which harmless posts would have sent one by mistake. It can't send mail.
+**It has no results yet**, so treat the dials as untested.
+
+```sh
+npm run replay -- fetch                    # downloads the past posts, about 20 minutes; stops and goes on where it was
+npm run replay -- cases --max-calls 300    # the past events and false alarms in replay/cases.json
+npm run replay -- full --max-calls 300     # every post from 1 Nov to 22 Dec 2026; run it again to go on
+npm run replay -- score                    # what passed and what didn't, without any call
+npm run replay -- find "some words"        # searches the downloaded posts
+```
+
+`cases` and `full` ask your engines, with the same sign-in and free limits as the service. `--max-calls` is the most new
+calls for each engine, failed ones included. Without it nothing is asked. Every answer is saved, so no question is asked
+twice.
+Run one of them at a time: two would ask the same questions twice.
+The posts and answers stay in `replay/data/`, which git ignores.
+
+`score` gives each case one of three results:
+
+- **pass**: a real event sent its first email about one of the posts listed for it, or a harmless one sent none.
+- **fail**: it didn't. An email about something else is a fail too.
+- **not proven**: it would be a pass, but it hangs on an answer that couldn't be read, had entries dropped, or came only
+  after more tries than the service makes (*late*). That isn't enough: the replay is passed when every case passes.
+
+To ask only such questions once more, add `--ask-again` to `cases` or `full`. It first brings the run to its end, and only
+then asks them. It can prove a result, but what failed on the first answers stays a fail. In `full`, 1 in 100 questions may
+have such an answer.
+
+## Development
+
+```sh
+npm test
+npm run typecheck
+```
+
+The tests use no network, no keys and no real mail.
+
+## License
+
+[MIT](LICENSE)

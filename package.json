@@ -1,0 +1,23 @@
+{
+  "name": "alert",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "exec node --env-file-if-exists=.env src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "replay": "node --env-file-if-exists=.env replay/run.ts",
+    "report": "node --env-file-if-exists=.env src/report.ts",
+    "test-alert": "node --env-file-if-exists=.env src/test-alert.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
