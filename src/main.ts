@@ -15,7 +15,7 @@ import { fetchText, Reader, type FetchText } from './reader.ts'
 import { makeResend, type Resend } from './resend.ts'
 import { makeServer } from './server.ts'
 import { readSettings, secretsOf, type Settings } from './settings.ts'
-import { readSources, type Source } from './sources.ts'
+import { nameOf, readSources, type Source } from './sources.ts'
 import { Store, type EngineName } from './store.ts'
 import { Workers } from './workers.ts'
 
@@ -67,7 +67,7 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
   const workers = new Workers({
     store, clock, config: judge, engines, log,
     memory: {
-      store, now: () => clock.now(),
+      store, now: () => clock.now(), channelOf: id => nameOf(sources, id),
       queueEmail: request => {
         queue(request)
         // Runs once the event memory's transaction, which is all one piece of work, has been saved.

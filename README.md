@@ -96,7 +96,7 @@ quoted text, to your segment, and refuses if the segment has more than two conta
 The sources are in `config/sources.json`. Restart after a change. Each one has:
 
 - `id`: a short name of your own, unique. Don't give an old id to another source.
-- `name`: shown in the email.
+- `name`: shown in the email. Sources with the same name, such as a channel's Telegram and site, count as one channel.
 - `kind`: `telegram` or `rss`.
 - `url`: for Telegram, the channel's public page, `https://t.me/s/<channel>`; for RSS, the feed.
 - `intervalSeconds`: how often to read it.

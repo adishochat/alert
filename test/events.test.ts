@@ -16,6 +16,7 @@ let emails: EmailRequest[]
 let asked: EngineName[]
 let caps: number
 let unavailable: Set<EngineName>
+let channels: Record<string, string>   // of the sources that share one
 let d: MemoryDeps
 
 beforeEach(() => {
@@ -26,9 +27,11 @@ beforeEach(() => {
   asked = []
   caps = 0
   unavailable = new Set()
+  channels = {}
   d = {
     store: s, now: () => clock, bar: engine => BARS[engine], available: engine => !unavailable.has(engine),
     askNow: engine => { asked.push(engine) }, onCap: () => { caps++ },
+    channelOf: source => channels[source] ?? source,
     queueEmail: r => {
       s.insertEmail({ eventId: r.eventId, kind: r.kind, subject: r.title, html: '', text: '', createdAt: clock })
       emails.push(r)
@@ -179,6 +182,15 @@ test('the same channel is not a second channel', () => {
   say('claude', hit(post('a'), 'new', 40))
   expect(say('claude', hit(post('a'), 'same', 40, { event: 'e1' }))).toEqual(['waits_for_channel'])
   expect(emails).toEqual([])
+})
+
+test('two sources of one channel are not two channels', () => {
+  channels = { 'a-site': 'A', a: 'A' }
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('claude', hit(post('a-site'), 'same', 40, { event: 'e1' }))).toEqual(['waits_for_channel'])
+  expect(say('gemini', hit(post('a-site'), 'same', 50, { event: 'e1' }))).toEqual(['waits_for_channel'])
+  expect(emails).toEqual([])
+  expect(say('claude', hit(post('b'), 'same', 40, { event: 'e1' }))).toEqual(['email'])
 })
 
 test('weak reports from two engines add up', () => {
@@ -863,6 +875,18 @@ test('one channel cannot clear, two can', () => {
   expect(say('gemini', clear(b))).toEqual(['already_sent'])
   expect(emails.slice(1)).toStrictEqual([
     { eventId: 1, kind: 'cleared', title: 'כותרת 3', post: b, firstEmailAt: START, by: ['claude', 'gemini'] }])
+})
+
+test('two sources of one channel cannot clear', () => {
+  channels = { 'a-site': 'A', a: 'A' }
+  emailedEvent()
+  for (const source of ['a', 'a-site']) {
+    const p = post(source)
+    for (const by of ['claude', 'gemini'] as const) expect(say(by, clear(p))).toEqual(['waits_for_channel'])
+  }
+  settleClears(d)
+  expect(kinds()).toEqual(['first'])
+  expect(say('claude', clear(post('b')))).toEqual(['email'])
 })
 
 test('an official all-clear needs one channel', () => {

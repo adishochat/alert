@@ -169,6 +169,36 @@ test('three sources with the same event make one broadcast', async () => {
   expect(mail.broadcasts).toHaveLength(1)
 })
 
+// Such as its Telegram channel and its site.
+test.each([['two sources of one channel are', 'one', 0, 1], ['two channels are not', 'two', 1, 2]])(
+  '%s one voice, for a weak report and for an all-clear', async (_, name, weak, cleared) => {
+    const pair = sources('a', 'b')
+    pair[1]!.name = name === 'one' ? pair[0]!.name : name
+    const claude: Engine = {
+      name: 'claude',
+      async ask(input) {
+        const { posts, open_events: [open] } = JSON.parse(input)
+        const hits = posts.map(({ id, text }: { id: number; text: string }) => ({
+          id, area: 'north', when: 'now', title: TITLE, official: false, event: open?.event ?? null,
+          ...(text.includes('הוסר') ? { kind: 'cleared', sure: 90 } : { kind: open ? 'same' : 'new', sure: text.includes('ודאי') ? 90 : 40 }),
+        }))
+        return { raw: { hits }, tokensIn: 10, tokensOut: 5 }
+      },
+    }
+    const mail = fakeResend()
+    await start({ sources: pair, engines: [claude], resend: mail.resend })
+    const say = async (text: string, ...ids: string[]) => {
+      for (const id of ids) pages[id] = [...pages[id] ?? [], `${text} ${id}`]
+      await wait(3 * MINUTE)
+    }
+    await say('חשש לירי', 'a', 'b')
+    expect(mail.broadcasts).toHaveLength(weak)
+    await say('ירי ודאי', 'a')
+    expect(mail.broadcasts).toHaveLength(1)
+    await say('הוסר החשש לירי', 'a', 'b')
+    expect(mail.broadcasts).toHaveLength(cleared)
+  })
+
 test('a restart with a waiting post judges it', async () => {
   pages.a = [REPORT]
   let aborted = false

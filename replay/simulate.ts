@@ -7,7 +7,7 @@ import { makeQueueEmail } from '../src/email.ts'
 import type { EmailRequest } from '../src/events.ts'
 import { RETRY_BEFORE_MS } from '../src/gemini.ts'
 import { answerSchema, EngineError, readHits, type CallResult, type Engine, type JudgeConfig } from '../src/judge.ts'
-import type { Source } from '../src/sources.ts'
+import { nameOf, type Source } from '../src/sources.ts'
 import { Store, type AnswerRow, type EngineErrorReason, type EngineName, type Post } from '../src/store.ts'
 import { worthJudging } from '../src/words.ts'
 import { Workers, type Timers } from '../src/workers.ts'
@@ -351,7 +351,7 @@ export async function simulate(o: {
   const workers = new Workers({
     store, clock: time, timers: time, config: patient, engines: ENGINES.map(engine), onCapReached: () => {},
     memory: {
-      store, now: () => time.now(), onCap: () => {},
+      store, now: () => time.now(), channelOf: id => nameOf(sources, id), onCap: () => {},
       queueEmail: request => {
         queue(request)
         emails.push({ ...request, at: time.now() })

@@ -2,6 +2,9 @@ import { readFileSync } from 'node:fs'
 
 export interface Source { id: string; name: string; kind: 'telegram' | 'rss'; url: string; intervalSeconds: number; cut?: string[] }
 
+// Two sources with one name are one channel, such as its Telegram and its site.
+export const nameOf = (sources: Source[], id: string) => sources.find(source => source.id === id)?.name ?? id
+
 const isText = (value: unknown) => typeof value === 'string' && value !== ''
 const isHttps = (value: unknown) => typeof value === 'string' && value.startsWith('https://') && URL.canParse(value)
 

@@ -595,7 +595,7 @@ describe('engine notices', () => {
       { engine: 'claude', at: NOW - ago, ms: 0, error: 'other', posts: 1, tokensIn: 0, tokensOut: 0, test: false }))
     const workers = new Workers({
       store, clock: systemClock, config, engines: [claude], onCapReached: () => {},
-      memory: { store, now: () => Date.now(), queueEmail: () => {}, onCap: () => {} },
+      memory: { store, now: () => Date.now(), queueEmail: () => {}, onCap: () => {}, channelOf: source => source },
     })
     workers.start()
     expect(workers.status('claude').failingSince).toBe(NOW - ago)

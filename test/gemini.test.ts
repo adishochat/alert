@@ -118,8 +118,29 @@ describe('reading the answer', () => {
     expect((await gemini([said(text)]).ask()).raw).toEqual({ hits: [hit] })
   })
 
-  test('an empty list is an answer', async () => {
-    expect((await gemini([said('[1] then []\n\n(model: m)')]).ask()).raw).toEqual({ hits: [] })
+  const [one, two, three] = [{ id: 1, title: 'one' }, { id: 2, title: 'two' }, { id: 3, title: 'three' }]
+  test.each([
+    ['an answer inside a list', [{ hits: [one, two] }], [one, two]],
+    ['several answers inside a list, in order', [{ hits: [one] }, { hits: [] }, { hits: [two, three] }], [one, two, three]],
+    ['an answer next to hits of its own list', [one, { hits: [two] }, three], [one, two, three]],
+    ['an answer without hits inside a list', [{ hits: [] }], []],
+  ])('%s keeps its hits', async (_name, value, hits) => {
+    for (const text of [JSON.stringify(value), '```json\n' + JSON.stringify(value, null, 2) + '\n```\n\n(model: m)'])
+      expect((await gemini([said(text)]).ask()).raw).toEqual({ hits })
+  })
+
+  test.each([
+    ['an empty list', '[]'],
+    ['an empty list in code fences', '```json\n[]\n```\n\n(model: m)'],
+    ['an empty list after another list', '[1] then []\n\n(model: m)'],
+    ['an answer without hits', '{"hits":[]}'],
+    ['an answer without hits after words in brackets', 'Posts [0-3] say {nothing}: {"hits":[]}'],
+  ])('%s is an answer: no hits', async (_name, text) => {
+    expect((await gemini([said(text)]).ask()).raw).toEqual({ hits: [] })
+  })
+
+  test('an empty list does not hide the answer after it', async () => {
+    expect((await gemini([said(`"notes": [], the answer: ${answer}`)]).ask()).raw).toEqual({ hits: [hit] })
   })
 
   test('words about errors in a good answer do not count', async () => {
@@ -137,6 +158,15 @@ describe('reading the answer', () => {
     ['a broken bare list', '[{"title":"צה"ל"},{"title":"[]"}]'],
     ['an answer with an escape that JSON has not', '{"hits":[{"title":"\\q []"}]}'],
     ['only a number in brackets', 'See [1].'],
+    ['names without quotes, and an empty list', '{hits: [{id: 0, title: "ירי", tags: []}]}'],
+    ['single quotes, and an empty list', "{'hits': [{'id': 0, 'tags': []}]}"],
+    ['a missing comma, and an empty list', '{"answer": {"hits": [{"id": 0 "kind": "new"}], "notes": []}}'],
+    ['a comma too many, and an empty list', '{"id": 0, "kind": "new", "tags": [],}'],
+    ['a broken hit, and an empty list after it', '{id: 0, kind: "new"}\n[]'],
+    ['a broken answer, and one without hits after it', '{"hits":[{"id":0 "kind":"new"}]}\n{"hits":[]}'],
+    ['an empty list, and a broken hit after it', '[]\n{id: 0, kind: "new"}'],
+    ['an empty list, and an answer that was cut off', '[]\n{"hits":[{"id":0,"ti'],
+    ['an empty list where Gemini was stopped', '[]\n\n(model: m)\n[Gemini stopped early: SAFETY]'],
   ])('%s → bad_answer', async (_name, text) => {
     expect((await failure(gemini([said(text)]).ask())).reason).toBe('bad_answer')
   })

@@ -330,7 +330,7 @@ describe('simulated time', () => {
     const workers = new Workers({
       store, clock: systemClock, config: CONFIG, engines: [later(claude), later(gemini)], onCapReached: () => {},
       memory: {
-        store, now: () => Date.now(), onCap: () => {},
+        store, now: () => Date.now(), onCap: () => {}, channelOf: source => source,
         queueEmail: request => { queue(request); emails.push({ ...request, at: Date.now() }) },
       },
     })
@@ -402,6 +402,23 @@ describe('simulated time', () => {
   })
   let given: Answers
   beforeEach(() => { given = answers() })
+
+  test.each([['channel a', ['first'], 2], ['another', ['first', 'cleared'], 1]])(
+    'a source with the name of another one is no second channel (%s)', async (name, kinds, first) => {
+      add('פיגוע אולי', 5)
+      add('פיגוע כנראה', 7, 'b')
+      add('פיגוע', 20)
+      add('הוסר החשש', 30)
+      add('הוסר החשש לפיגוע', 32, 'b')
+      claude.judge = (text, id, { open_events: [open] }) => {
+        const kind = text.includes('הוסר') ? 'cleared' : open ? 'same' : 'new'
+        return hit(id, { kind, event: open?.event ?? null, title: text, sure: kind === 'cleared' || text === 'פיגוע' ? 90 : 40 })
+      }
+      const sources = [SOURCES[0]!, source('b', { name })]
+      const { emails } = await simulate({ posts, span: upTo(60), sources, config: onlyEngine('claude', CONFIG), ask: given.ask })
+      expect(emails.map(email => email.kind)).toEqual(kinds)
+      expect(emails[0]!.post).toEqual(posts[first])
+    })
 
   test('a fault in the event memory or the store ends the run', async () => {
     add('פיגוע', 5)

@@ -20,6 +20,7 @@ export interface Answer { by: By; askedAt: number; posts: Post[]; hits: Hit[] } 
 export interface EmailRequest { eventId: number; kind: EmailKind; title: string; post: Post; firstEmailAt: number | null; by: By[] }
 export interface MemoryDeps {
   store: Store; now: () => number
+  channelOf: (source: string) => string                  // the same for two sources of one channel
   bar: (engine: EngineName) => number
   available: (engine: EngineName) => boolean             // on, under its cap, and its last call worked
   askNow: (engine: EngineName) => void                   // skip the pacing wait
@@ -219,14 +220,14 @@ function beforeFirstEmail(r: Reading, hit: Hit, event: EventRow | null, strong: 
 
 function otherChannelsReport(r: Reading, event: EventRow, hit: Hit): AnswerRow | undefined {
   return r.d.store.waitingReports(event.id).findLast(({ row, post }) =>
-    row.outcome === 'waits_for_channel' && row.kind !== 'cleared' && isSecondChannel(post, hit.post)
+    row.outcome === 'waits_for_channel' && row.kind !== 'cleared' && isSecondChannel(r, post, hit.post)
     && apart(post.at, hit.post.at) < SECOND_CHANNEL_MS)?.row
 }
 
 // Channels copy each other, so the same words count once.
-function isSecondChannel(a: Post, b: Post): boolean {
+function isSecondChannel({ d }: Turn, a: Post, b: Post): boolean {
   const words = (post: Post) => post.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-  return a.source !== b.source && words(a) !== words(b)
+  return d.channelOf(a.source) !== d.channelOf(b.source) && words(a) !== words(b)
 }
 
 // 5. Email already sent
@@ -247,7 +248,7 @@ interface Vote { by: By; post: Post; title: string; official: boolean }
 
 function voteToClear(r: Reading, hit: Hit, event: EventRow): Outcome {
   const votes = [...savedVotes(r, event), { ...hit, by: r.by }]
-  if (!channelsAgree(votes)) return 'waits_for_channel'
+  if (!channelsAgree(r, votes)) return 'waits_for_channel'
   const other = engineWithoutVote(votes)
   const stand = standOf(r, other, votes)
   if (stand === 'agrees') return sendClear(r, event, votes)
@@ -261,7 +262,7 @@ function voteToClear(r: Reading, hit: Hit, event: EventRow): Outcome {
 
 function settleClear(turn: Turn, event: EventRow, clearedAt: number): void {
   const votes = savedVotes(turn, event)
-  if (!channelsAgree(votes)) return
+  if (!channelsAgree(turn, votes)) return
   const stand = standOf(turn, engineWithoutVote(votes), votes)
   if (stand === 'disagrees') stopWaiting(turn, event)
   else if (stand === 'agrees' || turn.now - clearedAt >= OTHER_ENGINE_MS) sendClear(turn, event, votes)
@@ -272,8 +273,8 @@ function savedVotes(turn: Turn, event: EventRow): Vote[] {
     .map(({ row, post }) => ({ by: row.by, post, title: row.title, official: row.official }))
 }
 
-function channelsAgree(votes: Vote[]): boolean {
-  return votes.some(vote => vote.official || votes.some(other => isSecondChannel(vote.post, other.post)))
+function channelsAgree(turn: Turn, votes: Vote[]): boolean {
+  return votes.some(vote => vote.official || votes.some(other => isSecondChannel(turn, vote.post, other.post)))
 }
 
 function engineWithoutVote(votes: Vote[]): EngineName | undefined {

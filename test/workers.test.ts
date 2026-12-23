@@ -94,7 +94,8 @@ function start(change: Partial<Deps> = {}, memory: Partial<Deps['memory']> = {})
   workers = new Workers({
     store, clock: systemClock, config: CONFIG, engines: [claude, gemini], onCapReached: engine => { capsTold.push(engine) },
     log: (event, fields) => { logged.push([event, fields]) },
-    memory: { store, now: () => Date.now(), queueEmail: r => queueEmail(r), onCap: () => {}, ...memory }, ...change,
+    memory: { store, now: () => Date.now(), queueEmail: r => queueEmail(r), onCap: () => {}, channelOf: source => source, ...memory },
+    ...change,
   })
   workers.start()
   return workers

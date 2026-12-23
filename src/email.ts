@@ -3,7 +3,7 @@
 import { hhmm, type Clock } from './clock.ts'
 import type { EmailRequest } from './events.ts'
 import { escapeHtml } from './html.ts'
-import type { Source } from './sources.ts'
+import { nameOf, type Source } from './sources.ts'
 import type { By, EmailKind, Store } from './store.ts'
 
 export interface Rendered { subject: string; preview: string; html: string; text: string }
@@ -187,7 +187,7 @@ ${parts.bodyHtml}
 
 export function makeQueueEmail(store: Store, sources: Source[], clock: Clock): (r: EmailRequest) => void {
   return r => {
-    const sourceName = sources.find(source => source.id === r.post.source)?.name ?? r.post.source
+    const sourceName = nameOf(sources, r.post.source)
     const { subject, html, text } = renderAlert(r, sourceName)
     store.insertEmail({ eventId: r.eventId, kind: r.kind, subject, html, text, createdAt: clock.now() })
   }

@@ -177,10 +177,11 @@ function reasonIn(text: string): EngineErrorReason | undefined {
 // of it can't pass for the whole.
 const ANSWER_START = /\{\s*"hits"|\[\s*\{\s*"/y
 
-// The first object with a list of hits, or the first list that is empty or of objects, which is taken as
-// the hits. Anything else in the text is passed over, and no part of it is read twice.
+// The first object with a list of hits, or the first list of objects, which is taken as the hits. Anything else in the
+// text is passed over, and no part of it is read twice. An empty list says that there are no hits, but only when nothing
+// in the text is broken: it could be a part of the broken answer.
 function firstJson(text: string): unknown {
-  let start = 0
+  let start = 0, isEmpty = false, isBroken = false
   while (start < text.length) {
     if (text[start] !== '{' && text[start] !== '[') {
       start++
@@ -189,12 +190,17 @@ function firstJson(text: string): unknown {
     const { end, complete } = scan(text, start)
     const value = complete ? parse(text.slice(start, end)) : undefined
     if (Array.isArray(value)) {
-      if (value.every(isObject)) return { hits: value }
-    } else if (Array.isArray(asObject(value).hits)) return value
-    ANSWER_START.lastIndex = start
-    if (value === undefined && ANSWER_START.test(text)) break
+      if (!value.length) isEmpty = true
+      else if (value.every(isObject)) return { hits: value.flatMap(one => hitsIn(one) ?? [one]) }
+    } else if (hitsIn(value)) return value
+    if (value === undefined) {
+      isBroken = true
+      ANSWER_START.lastIndex = start
+      if (ANSWER_START.test(text)) break
+    }
     start = end
   }
+  if (isEmpty && !isBroken) return { hits: [] }
   throw new EngineError('bad_answer', 'the answer from Gemini has no complete JSON')
 }
 
@@ -244,6 +250,11 @@ function parse(text: string): unknown {
 }
 
 const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function hitsIn(value: unknown): unknown[] | undefined {
+  const { hits } = asObject(value)
+  return Array.isArray(hits) ? hits : undefined
+}
 
 // Anything else counts as an object with no fields.
 function asObject(value: unknown): Record<string, unknown> {
