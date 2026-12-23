@@ -52,7 +52,11 @@ export function readCases(path: string): Cases {
 // 'not proven': it would be a pass, but it hangs on answers that nobody could read, or that the service wouldn't have had.
 export type Verdict = 'pass' | 'fail' | 'not proven' | 'unfinished'
 
-export function verdict(one: Case, { emails: [email], problems, stopped }: Run): Verdict {
+// A fail on the first answers stays a fail: they are all that the service would have had.
+export const verdict = (one: Case, run: Run): Verdict => failedFirst(one, run) ? 'fail' : verdictOf(one, run)
+const failedFirst = (one: Case, { first }: Run) => first !== undefined && verdictOf(one, first) === 'fail'
+
+function verdictOf(one: Case, { emails: [email], problems, stopped }: Run): Verdict {
   if (email) {
     if (!isAbout(one, email.post)) return 'fail'
     // Nothing that comes later can change the first email.
@@ -66,9 +70,8 @@ export const where = (post: Post) => `${post.source}/${post.id}`
 const isAbout = ({ first }: Case, post: Post) => first !== undefined && first.posts.includes(where(post))
 const isIn = (span: Span, { at }: { at: number }) => at >= span.from && at < span.to
 
-export function eventsWithEmail(run: Run): number {
-  return new Set(run.emails.map(email => email.eventId)).size
-}
+export const eventsWithEmail = (run: Run) => Math.max(eventsOf(run), run.first ? eventsOf(run.first) : 0)
+const eventsOf = (run: Run) => new Set(run.emails.map(email => email.eventId)).size
 
 // The middles
 
@@ -76,9 +79,11 @@ interface Score { name: string; sure: number }
 export interface Middle { mustSend: Score[]; mustNot: Score[]; suggested: number | null; cases: number }
 
 // From the runs of one engine alone. Only a report that something happens now can send by itself.
+// A case that failed on the first answers has its scores from them, also when they end early.
 export function middleFor(runs: { of: Case; run: Run }[]): Middle {
   const mustSend: Score[] = [], mustNot: Score[] = []
-  const usable = runs.filter(({ of, run }) => !run.stopped && verdict(of, run) !== 'not proven')
+  const usable = runs.flatMap(({ of, run }) =>
+    failedFirst(of, run) ? [{ of, run: run.first! }] : run.stopped || verdict(of, run) === 'not proven' ? [] : [{ of, run }])
   for (const { of, run } of usable) {
     const { name, first } = of
     const reports = run.answers.filter(({ row }) =>
@@ -190,11 +195,17 @@ function caseText(one: Case, result: Result, config: JudgeConfig): string {
   const lines = [`${one.name}, ${moment(one.window.from)}: ${rule}`]
   if (Array.isArray(result)) return [...lines, `  MISSING     ${missingText(result)}`].join('\n')
   for (const set of SETS) {
-    const run = result[set], said = verdict(one, run), [first] = run.emails
+    const said = verdict(one, result[set]), isOld = failedFirst(one, result[set])
+    // The run that gave the verdict.
+    const run = isOld ? result[set].first! : result[set], [first] = run.emails
     const word = { pass: 'pass', fail: 'FAIL', 'not proven': 'NOT PROVEN', unfinished: 'unfinished' }[said]
     const about = !first ? ['no email'] : one.first && !isAbout(one, first.post) ? ['the first email is about something else'] : []
-    lines.push(`  ${set.padEnd(6)}  ${word.padEnd(10)}  ${[...about, ...endOf(run)].join('; ')}`.trimEnd())
-    lines.push(...run.emails.map(email => `      ${emailText(email, config)}`))
+    const { claude, gemini } = replacedIn([result[set]])
+    const remarks = [
+      ...(isOld ? [FAILED_FIRST] : []), ...about, ...endOf(run), ...(claude + gemini ? [replacedText([result[set]])] : []),
+    ]
+    lines.push(`  ${set.padEnd(6)}  ${word.padEnd(10)}  ${remarks.join('; ')}`.trimEnd())
+    lines.push(...emailsOf(result[set]).map(({ email, note }) => `      ${emailText(email, config)}${note}`))
   }
   return lines.join('\n')
 }
@@ -209,10 +220,33 @@ function problemText(problems: Problem[]): string {
   return `answers: ${count('unreadable')} unreadable, ${count('dropped')} with dropped entries, ${count('late')} late`
 }
 
+const FAILED_FIRST = 'failed on the first answers'
+
+function replacedIn(runs: Run[]): Record<EngineName, number> {
+  const all = runs.flatMap(run => run.first ? [run, run.first] : [run])
+  const count = (name: EngineName) => new Set(all.flatMap(run => [...run.replaced[name]])).size
+  return { claude: count('claude'), gemini: count('gemini') }
+}
+
+function replacedText(runs: Run[]): string {
+  const { claude, gemini } = replacedIn(runs)
+  return `answers replaced: claude ${claude}, gemini ${gemini}`
+}
+
+// All that went out, with the first answers or with the new ones.
+function emailsOf({ emails, first }: Run): { email: Sent; note: string }[] {
+  if (!first) return emails.map(email => ({ email, note: '' }))
+  const notIn = (others: Sent[]) => (email: Sent) => !others.some(other => other.kind === email.kind && samePost(other.post, email.post))
+  return [
+    ...emails.map(email => ({ email, note: notIn(first.emails)(email) ? '  (new answers only)' : '' })),
+    ...first.emails.filter(notIn(emails)).map(email => ({ email, note: '  (first answers only)' })),
+  ].sort((a, b) => a.email.at - b.email.at)
+}
+
 // How much of the result doesn't come from the engines' own judging, as the service would have seen it.
 function doubts(runs: Run[]): string {
   const byWords = runs.flatMap(run => run.emails).filter(({ by }) => by.every(one => one === 'words')).length
-  return `${problemText(runs.flatMap(run => run.problems))}; emails from words alone: ${byWords}`
+  return `${problemText(runs.flatMap(run => run.problems))}; emails from words alone: ${byWords}; ${replacedText(runs)}`
 }
 
 function doubtfulText(cases: Runs[], full: Runs[]): string {
@@ -262,12 +296,13 @@ function fullText(full: Result, cases: Case[], config: JudgeConfig): string[] {
       `${set}: ${events} events with an email, at most ${MOST_EVENTS} pass${
         events > MOST_EVENTS ? ': FAIL' : run.stopped ? ': unfinished'
           : doubtful * QUESTIONS_PER_DOUBTFUL > questions ? ': not proven' : ''}${
+        run.first && eventsOf(run.first) > MOST_EVENTS ? `; ${FAILED_FIRST}` : ''}${
         run.stopped ? `; stopped at ${moment(run.stopped.at)}` : ''}; ${
         doubtful} of ${questions} questions doubtful, at most 1 in ${QUESTIONS_PER_DOUBTFUL}; ${doubts([run])}${
         held ? `; the cap of 5 an hour and 10 a day held back ${held}` : ''}`,
-      ...run.emails.map(email => {
+      ...emailsOf(run).map(({ email, note }) => {
         const inCase = cases.find(one => isIn(one.window, email.post))
-        return `  ${dayOf.format(email.at)} ${emailText(email, config)}  ${email.post.url}${inCase ? `  [${inCase.name}]` : ''}`
+        return `  ${dayOf.format(email.at)} ${emailText(email, config)}  ${email.post.url}${inCase ? `  [${inCase.name}]` : ''}${note}`
       }),
     ]
   })

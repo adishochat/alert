@@ -141,7 +141,8 @@ The posts and answers stay in `replay/data/`, which git ignores.
 - **not proven**: it would be a pass, but it hangs on an answer that couldn't be read, had entries dropped, or came only
   after more tries than the service makes (*late*). That isn't enough: the replay is passed when every case passes.
 
-To ask only such questions once more, add `--ask-again` to `cases` or `full`. In `full`, 1 in 100 of them is allowed.
+To ask only such questions once more, add `--ask-again` to `cases` or `full`. It can prove a result, but what failed on the
+first answers stays a fail. In `full`, 1 in 100 questions may have such an answer.
 
 ## Development
 

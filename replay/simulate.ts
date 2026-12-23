@@ -21,7 +21,10 @@ const SETTINGS = { claude: 'CLAUDE_BIN', gemini: 'GEMINI_MCP_URL' }
 
 export interface FailedTry { reason: EngineErrorReason; ms: number }
 // `raw` is null for an answer that couldn't be read. `ms` is the time of all the tries, and `failed` are those before it.
-export interface Saved { raw: unknown; ms: number; tokensIn: number; tokensOut: number; failed: FailedTry[] }
+export interface Saved {
+  raw: unknown; ms: number; tokensIn: number; tokensOut: number; failed: FailedTry[]
+  isReplaced?: true                                          // not in the file: the first and the last answer differ
+}
 export type Ask = (engine: EngineName, input: string) => Promise<Saved>
 
 // Why there is no answer. The run stops there.
@@ -41,7 +44,8 @@ export class Answers {
     stopping?: AbortSignal                                   // once aborted, no new call begins
     elapsed?: () => number; sleep?: (ms: number) => Promise<unknown>; print?: (line: string) => void
   }
-  private saved = new Map<string, Saved>()
+  private saved = new Map<string, Saved>()                   // the last answer to each question
+  private first = new Map<string, Saved>()
   private failed = new Map<string, FailedTry[]>()            // since the question's last answer
   private done = new Set<string>()                           // not to be asked again by this command
   private givenUp: Partial<Record<EngineName, string>> = {}
@@ -55,7 +59,7 @@ export class Answers {
       } else if (failedTry) this.failedTries(key).push(failedTry)
       else {
         this.failed.delete(key)
-        if (!stillDoubtful) this.saved.set(key, saved)
+        if (!stillDoubtful) this.keep(key, saved)
         else if (stillDoubtful === o.askAgain) this.done.add(key)
       }
     }
@@ -73,7 +77,7 @@ export class Answers {
         return old
       }
       this.append({ key, engine: name, ...answer })
-      this.saved.set(key, answer)
+      this.keep(key, answer)
       this.done.add(key)
       return answer
     }
@@ -105,6 +109,20 @@ export class Answers {
         if (old && !isRefused) this.leave(key, name)
       }
     }
+  }
+
+  // As if nothing had been asked again.
+  readonly askFirst: Ask = async (name, input) => {
+    const first = this.first.get(this.keyOf(name, input))
+    if (!first) throw new NoAnswer('This question came up only with the new answers.')
+    return first
+  }
+
+  private keep(key: string, answer: Saved): void {
+    const first = this.first.get(key)
+    if (first) first.isReplaced = answer.isReplaced = true
+    else this.first.set(key, answer)
+    this.saved.set(key, answer)
   }
 
   // The command got to its end. The next one like it may ask the questions that are still doubtful once more.
@@ -275,7 +293,10 @@ export interface Run {
   asked: Record<EngineName, number>                          // how many questions each engine got, saved answers included
   problems: Problem[]
   doubtful: Set<Saved>                                       // the answers with a problem, or two
+  replaced: Record<EngineName, Set<string>>                  // the questions whose first answer another took the place of
   stopped: { at: number; why: string } | null
+  // The same run with the first answers only, where some were replaced. It ends at the first question that has none.
+  first?: Run
 }
 
 export const onlyEngine = (name: EngineName, config: JudgeConfig): JudgeConfig => {
@@ -298,7 +319,7 @@ export async function simulate(o: {
   const time = new SimulatedTime(span.from), store = new Store(':memory:')
   const queue = makeQueueEmail(store, sources, time)
   const emails: Omit<Sent, 'report'>[] = []
-  const asked = { claude: 0, gemini: 0 }
+  const asked = { claude: 0, gemini: 0 }, replaced = { claude: new Set<string>(), gemini: new Set<string>() }
   const given = new Map<Saved, Problem[]>()
   let stopped: Run['stopped'] = null
   let fault: { error: unknown } | undefined
@@ -314,6 +335,7 @@ export async function simulate(o: {
         time.setTimeout(() => resolve(saved), saved.raw === null ? saved.failed.at(-1)!.ms : saved.ms)
         if (given.has(saved)) return
         asked[name]++
+        if (saved.isReplaced) replaced[name].add(input)
         given.set(saved, doubtsAbout(name, input, saved).map(kind => ({ kind, at: kind === 'dropped' ? at + saved.ms : at })))
       }, error => {
         if (error instanceof NoAnswer) stopped ??= { at: time.now(), why: error.message }
@@ -383,7 +405,7 @@ export async function simulate(o: {
     row.outcome === 'email' && row.eventId === email.eventId && row.answeredAt === email.at && samePost(post, email.post))?.row
   return {
     span, emails: emails.map(email => ({ ...email, report: reportOf(email) })), answers, asked,
-    problems: [...given.values()].flat(), doubtful: new Set([...given.keys()].filter(saved => given.get(saved)!.length)), stopped,
+    problems: [...given.values()].flat(), doubtful: new Set([...given.keys()].filter(saved => given.get(saved)!.length)), replaced, stopped,
   }
 }
 

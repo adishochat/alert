@@ -4,7 +4,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { Archive, download, readRecords, type Span } from '../replay/fetch.ts'
 import { replay, replayEngines } from '../replay/run.ts'
 import {
@@ -659,6 +659,23 @@ describe('asking again', () => {
     expect(claude.asked.map(input => [input.posts[0]!.text, input.open_events.length])).toEqual([['ירי', 0], ['ירי ברור', 1]])
   })
 
+  test('the first answers give the first run again, up to a question that has none', async () => {
+    add('ירי', 5)
+    add('ירי ב', 5.3)
+    add('ירי ג', 5.8)
+    claude.ms = 30 * SECOND
+    claude.answer = unread('ירי')
+    const before = await run(window, answers(2), only)                                  // two tries, about the first post
+    claude.answer = FakeEngine.prototype.answer
+    const last = await run(window, again(), only)
+    expect(last).toMatchObject({ stopped: null, problems: [] })
+    const input = claude.inputs[0]!
+    const first = await simulate({ posts, span: window, sources: SOURCES, config: only, ask: answers(0).askFirst })
+    expect(first).toMatchObject({ problems: before.problems, stopped: { at: before.stopped!.at } })
+    for (const { replaced } of [first, await run(window, answers(0), only)])
+      expect(replaced).toEqual({ claude: new Set([input]), gemini: new Set() })
+  })
+
   test('an answer that is new in this run is not asked for again', async () => {
     add('ירי', 5)
     claude.judge = dropping('ירי')
@@ -763,7 +780,7 @@ describe('score', () => {
       full: three(quiet), toPrint: [mustNot], config: CONFIG,
     })
     expect(told).toContain('both: 1 of 1 must-send pass, 0 fail, 0 not proven; 0 of 2 must-not pass, 1 fail, 1 not proven; '
-      + 'answers: 1 unreadable, 1 with dropped entries, 0 late; emails from words alone: 1\n')
+      + 'answers: 1 unreadable, 1 with dropped entries, 0 late; emails from words alone: 1; answers replaced: claude 0, gemini 0\n')
     expect(told).toContain('both    NOT PROVEN  no email; answers: 1 unreadable, 1 with dropped entries, 0 late\n')
     expect(told).toContain('both: 0 events with an email, at most 30 pass: not proven; 2 of 2 questions doubtful, at most 1 in 100; '
       + 'answers: 1 unreadable, 1 with dropped entries, 0 late')
@@ -788,6 +805,63 @@ describe('score', () => {
     expect(told(99)).toContain('both: 0 events with an email, at most 30 pass: not proven; 2 of 199 questions doubtful, at most 1 in 100; ')
     expect(told(100, { doubtful: new Set() })).toContain('at most 30 pass; 0 of 200 questions doubtful, at most 1 in 100; ')
     expect(told(99, { stopped: { at: minute(9), why: '' } })).toMatch(/pass: unfinished; stopped at [^;]*; 2 of 199 questions doubtful/)
+  })
+
+  // The result with the first answers and with the new ones, where some were replaced.
+  test('a fail on the first answers stays a fail, and anything else gives way to the new ones', async () => {
+    add('ירי', 5)
+    add('פיגוע', 12)
+    const alert = await run(window, answers(), alone)
+    const quiet: Run = { ...alert, emails: [] }
+    const doubtful: Run = { ...quiet, problems: [{ kind: 'dropped', at: minute(5) }] }
+    const ended = { stopped: { at: minute(20), why: '' } }
+    const twice = (first: Run, run: Run) => [verdict(mustNot, { ...run, first }), verdict(send('a/2'), { ...run, first })]
+    expect(twice(alert, quiet)).toEqual(['fail', 'fail'])
+    expect(twice(quiet, alert)).toEqual(['fail', 'fail'])                               // the must-send was missed at first
+    expect(twice(alert, alert)).toEqual(['fail', 'pass'])
+    expect(twice(quiet, quiet)).toEqual(['pass', 'fail'])
+    expect(twice(doubtful, quiet)).toEqual(['pass', 'fail'])
+    expect(twice({ ...alert, problems: doubtful.problems }, alert)).toEqual(['fail', 'pass'])
+    // The first answers can end early. That is no fail, but what they show up to there counts.
+    expect(twice({ ...quiet, ...ended }, quiet)).toEqual(['pass', 'fail'])
+    expect(twice({ ...quiet, ...ended }, alert)).toEqual(['fail', 'pass'])
+    expect(twice({ ...alert, ...ended }, quiet)).toEqual(['fail', 'fail'])
+    expect(twice(quiet, { ...quiet, ...ended })).toEqual(['unfinished', 'fail'])
+  })
+
+  test('the middles take the first answers for a case that failed on them', async () => {
+    add('פיגוע', 12)
+    const alert = await run(window, answers(), alone)
+    const ended = { ...alert, stopped: { at: minute(20), why: '' } }
+    const quiet: Run = { ...alert, emails: [], answers: [] }
+    const middle = (of: Case, first: Run, run: Run) => {
+      const { mustSend, mustNot, cases } = middleFor([{ of, run: { ...run, first } }])
+      return [...mustSend, ...mustNot, { cases }]
+    }
+    for (const first of [alert, ended]) expect(middle(mustNot, first, quiet)).toEqual([{ name: 'y', sure: 90 }, { cases: 1 }])
+    expect(middle(send('a/1'), quiet, alert)).toEqual([{ name: 'x', sure: 0 }, { cases: 1 }])
+    expect(middle(send('a/1'), { ...quiet, stopped: ended.stopped }, alert)).toEqual([{ name: 'x', sure: 90 }, { cases: 1 }])
+  })
+
+  test('the whole span has the higher number of events, and lists what either result sent', async () => {
+    add('פיגוע', 12)
+    add('פיגוע ב', 40)
+    const found = await run(window, answers(), alone)
+    const [one, other] = [{ ...found.emails[0]!, eventId: 1 }, { ...found.emails[0]!, eventId: 2, at: minute(41), post: posts[1]! }]
+    const many = (n: number): Run => ({ ...found, emails: Array.from({ length: n }, (_, eventId) => ({ ...one, eventId })) })
+    const told = (run: Run) => scoreText({ cases: [], full: { both: run, claude: run, gemini: run }, toPrint: [], config: CONFIG })
+    const some = told({ ...found, emails: [one], first: { ...found, emails: [one, other] } })
+    expect(some).toContain('both: 2 events with an email, at most 30 pass; 0 of ')
+    expect(some).toMatch(/both: 2 events.*\n.*t\.me\/a\/1\n.*t\.me\/a\/2 {2}\(first answers only\)\nclaude: /)
+    expect(told({ ...found, emails: [one, other], first: { ...found, emails: [one] } }))
+      .toMatch(/both: 2 events.*\n.*t\.me\/a\/1\n.*t\.me\/a\/2 {2}\(new answers only\)\nclaude: /)
+    expect(told({ ...found, emails: [other], first: { ...found, emails: [one] } }))
+      .toMatch(/both: 1 events.*\n.*t\.me\/a\/1 {2}\(first answers only\)\n.*t\.me\/a\/2 {2}\(new answers only\)\nclaude: /)
+    // A question can have come up with the first answers only.
+    const replaced = (...claude: string[]) => ({ replaced: { claude: new Set(claude), gemini: new Set(['1']) } })
+    expect(told({ ...found, ...replaced('1', '2'), first: { ...found, ...replaced('1', '3') } })).toContain('; answers replaced: claude 3, gemini 1\n')
+    expect(told({ ...many(30), first: many(31) })).toContain('both: 31 events with an email, at most 30 pass: FAIL; failed on the first answers; ')
+    expect(told({ ...many(31), first: many(30) })).toContain('both: 31 events with an email, at most 30 pass: FAIL; 0 of ')
   })
 
   test('no email fails a must-send, and passes a must-not', async () => {
@@ -998,6 +1072,7 @@ describe('the command', () => {
   const command = (...args: string[]) => replay(args, {
     dir, sources: SOURCES, config: CONFIG, cases, instructions: { claude: '', gemini: '' }, print: line => { printed.push(line) },
     makeEngines: () => { enginesMade++; return [claude, gemini] }, onInterrupt: run => { interrupt = run }, clock: { now: () => minute(2000) }, sleep: passes,
+    elapsed: () => elapsed,
     fetchText: async url => url.includes('before') ? '' : markup({ source: url.at(-1)!, id: '900', at: minute(1), text: 'ירי' }),
   })
   const text = () => printed.join('\n')
@@ -1032,10 +1107,10 @@ describe('the command', () => {
     await command('score')
     expect(claude.inputs.length + gemini.inputs.length).toBe(calls)
     expect(text()).toContain('both: 1 of 1 must-send pass, 0 fail, 0 not proven; 1 of 1 must-not pass, 0 fail, 0 not proven; '
-      + 'answers: 0 unreadable, 0 with dropped entries, 0 late; emails from words alone: 0\n')
+      + 'answers: 0 unreadable, 0 with dropped entries, 0 late; emails from words alone: 0; answers replaced: claude 0, gemini 0\n')
     expect(text()).toContain('claude: now 45, suggested 45')
     expect(text()).toMatch(/both: 0 events with an email, at most 30 pass: unfinished; stopped at/)
-    expect(text()).toMatch(/ramla \(golan, both\): first at 14:06 by (claude|gemini)\n/)
+    expect(text()).toContain('ramla (golan, both): first at 14:06 by claude\n')
     expect(text()).toContain('ramla (full, both): unfinished\n')
   })
 
@@ -1056,7 +1131,7 @@ describe('the command', () => {
     save()
     await command('full', '--max-calls', '99')
     await command('score')
-    expect(text()).toContain('claude 90, 60 s after a/23 of 14:09')                     // read at 14:10, by the second call
+    expect(text()).toContain('claude 90, 68 s after a/23 of 14:09')                     // read at 14:10, by the second call of 4 s
   })
 
   test('runs only the named cases, and refuses a name it does not know', async () => {
@@ -1149,6 +1224,98 @@ describe('the command', () => {
     expect(gemini.inputs).toEqual([])
   })
 
+  const onlyGolan: FakeEngine['judge'] = (text, id) => text === 'פיגוע' ? hit(id) : undefined
+  // Runs the cases, or the whole span, and asks the doubtful questions again after this change. Gives both scores.
+  async function askedAgain(change: () => void, { which = 'cases', maxCalls = '99', gemini: judge = onlyGolan } = {}): Promise<[string, string]> {
+    save()
+    gemini.judge = judge
+    await command(which, '--max-calls', maxCalls)
+    const before = await scored()
+    change()
+    claude.inputs = []
+    gemini.inputs = []
+    expect(await command(which, '--ask-again', '--max-calls', '99')).toBe(true)
+    return [before, await scored()]
+  }
+  const total = (set: string, send: string, not: string) => `${set}: ${send} of 1 must-send pass, ${1 - Number(send)} fail, 0 not proven; ${not}; `
+  const FAILED = '0 of 1 must-not pass, 1 fail, 0 not proven', PASSED = '1 of 1 must-not pass, 0 fail, 0 not proven'
+
+  test.each(['claude', 'gemini'] as const)('a false alert by %s next to a dropped entry stays a fail when the new answer has neither', async name => {
+    add('פיגוע ישן', 130, 'b')                                                           // read together with the other
+    const engine = { claude, gemini }[name], other = name === 'claude' ? 'gemini' : 'claude'
+    claude.judge = onlyGolan
+    const judge = engine.judge = (text, id) => text === 'ירי' ? hit(id, { sure: 0 }) : hit(id)
+    const [before, after] = await askedAgain(() => { engine.judge = () => undefined }, { [name]: judge })
+    expect(engine.texts).toEqual([['ירי', 'פיגוע ישן']])
+    const replaced = `answers replaced: claude ${name === 'claude' ? 1 : 0}, gemini ${name === 'gemini' ? 1 : 0}`
+    for (const set of ['both', name]) {
+      expect(before).toContain(total(set, '1', FAILED))
+      expect(after).toContain(total(set, '1', FAILED))
+      expect(after).toContain(`  ${set.padEnd(6)}  FAIL        failed on the first answers; `
+        + `answers: 0 unreadable, 1 with dropped entries, 0 late; ${replaced}\n      16:1`)
+    }
+    expect(after).toContain(total(other, '1', PASSED))
+    expect(after).toMatch(/after b\/3 of 16:10 .* {2}\(first answers only\)\n/)
+    expect(after).toContain('must not, highest first:  drill 90\n')
+    expect(before).not.toMatch(/first answers|replaced: claude 1|gemini 1\n/)
+  })
+
+  test('a false alert that vanishes because a new answer comes sooner is still a fail', async () => {
+    add('ירי ב', 130.3, 'b')
+    add('ירי ג', 130.8, 'b')
+    claude.ms = 30 * SECOND
+    claude.judge = (text, id, input) => text === 'פיגוע' || (text === 'ירי ב' && input.posts.length === 2) ? hit(id) : undefined
+    claude.answer = unread('ירי')
+    const [before, after] = await askedAgain(() => { claude.answer = FakeEngine.prototype.answer })
+    // The answer that sent it was a clean one, and is never asked for again.
+    expect(claude.texts).toEqual([['ירי'], ['ירי ב'], ['ירי ג']])
+    for (const text of [before, after]) expect(text).toContain(total('claude', '1', FAILED))
+    expect(after).toMatch(/claude {2}FAIL {8}failed on the first answers; .*answers replaced: claude 1, gemini 0\n/)
+  })
+
+  test('a must-send that was missed because nobody could read the answer stays missed', async () => {
+    claude.answer = unread('פיגוע')
+    const [before, after] = await askedAgain(() => { claude.answer = FakeEngine.prototype.answer })
+    for (const text of [before, after]) expect(text).toContain(total('claude', '0', PASSED))
+    expect(after).toMatch(/claude {2}FAIL {8}failed on the first answers; no email; .*replaced: claude 1, gemini 0\n.*after a\/1 .* {2}\(new answers only\)\n/)
+    expect(after).toContain('claude: now 45, suggested none\n')
+  })
+
+  test.each([['pass', PASSED, () => undefined], ['FAIL', FAILED, (_: string, id: number) => hit(id)]] as const)(
+    'what was not proven becomes a %s with the new answers, and the score says how many there are', async (word, totals, judge) => {
+      claude.judge = (text, id) => text === 'ירי' ? hit(id, { sure: 0 }) : attack(text, id)
+      const [before, after] = await askedAgain(() => { claude.judge = judge })
+      expect(before).toContain('claude: 1 of 1 must-send pass, 0 fail, 0 not proven; 0 of 1 must-not pass, 0 fail, 1 not proven; ')
+      expect(before).toContain('emails from words alone: 0; answers replaced: claude 0, gemini 0\n')
+      expect(after).toContain(total('claude', '1', totals))
+      expect(after).toMatch(new RegExp(`claude {2}${word} .*answers replaced: claude 1, gemini 0\\n`))
+      expect(after).toContain('emails from words alone: 0; answers replaced: claude 1, gemini 0\n')
+      expect(after).toMatch(/gemini: 1 of 1 .*answers replaced: claude 0, gemini 0\n/)
+      expect(after).not.toContain('failed on the first answers')
+      expect(after).toMatch(/golan, .*\n {2}both {4}pass\n/)                              // none was replaced there
+    })
+
+  test('first answers that end early are no fail', async () => {
+    add('ירי ב', 130.3, 'b')
+    add('ירי ג', 130.8, 'b')
+    claude.ms = 30 * SECOND
+    claude.answer = unread('ירי')
+    cases.cases.shift()
+    // The two calls are both for the first post, so the two others were never asked about together.
+    const [, after] = await askedAgain(() => { claude.answer = FakeEngine.prototype.answer }, { maxCalls: '2' })
+    expect(claude.texts).toEqual([['ירי'], ['ירי ב'], ['ירי ג']])
+    expect(after).toContain(`claude: 0 of 0 must-send pass, 0 fail, 0 not proven; ${PASSED}; `)
+  })
+
+  test('the whole span keeps an event that only the first answers had', async () => {
+    add('פיגוע ישן', 130, 'b')
+    claude.judge = (text, id) => text === 'ירי' ? hit(id, { sure: 0 }) : hit(id)
+    const [before, after] = await askedAgain(() => { claude.judge = () => undefined }, { which: 'full' })
+    expect(before).toMatch(/\nclaude: 2 events with an email, .*answers replaced: claude 0, gemini 0\n/)
+    expect(after).toMatch(/\nclaude: 2 events with an email, at most 30 pass; 0 of 2 questions doubtful, .*answers replaced: claude 1, gemini 0\n/)
+    expect(after).toMatch(/t\.me\/b\/3 {2}\[drill\] {2}\(first answers only\)\n/)
+  })
+
   test.each([[['cases', '--ask-again']], [['score', '--ask-again']], [['find', 'ירי', '--ask-again']], [['score', '--ask-again', '--max-calls', '3']]])(
     '%j is refused', async args => {
       save()
@@ -1181,22 +1348,28 @@ describe('the command', () => {
 
 // npm's shell can pass one Ctrl-C on twice.
 test('a second SIGINT within a second is ignored, and a later one ends the replay', async () => {
+  // The program's clock goes on only when it is told to.
   const script = `import { onInterrupt } from ${JSON.stringify(new URL('../replay/run.ts', import.meta.url).href)}
-    onInterrupt(() => console.log('stopping'))
-    setInterval(() => {}, 1000)
+    let now = 5000
+    onInterrupt(() => console.log('stopping'), () => now)
+    process.on('SIGINT', () => console.log('heard'))
+    process.stdin.on('data', data => { now += Number(data); console.log(now) })
     console.log('ready')`
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'ignore'] })
+  onTestFinished(() => { child.kill('SIGKILL') })
   const ended = once(child, 'close')
   let printed = ''
   child.stdout.on('data', data => { printed += data })
-  await vi.waitFor(() => expect(printed).toContain('ready'), 5000)
+  const prints = (text: string) => vi.waitFor(() => expect(printed).toBe(text), 10_000)
+  await prints('ready\n')
   child.kill('SIGINT')
-  await vi.waitFor(() => expect(printed).toContain('stopping'), 5000)
+  await prints('ready\nstopping\nheard\n')
+  child.stdin.write('999')
+  await prints('ready\nstopping\nheard\n5999\n')
   child.kill('SIGINT')
-  await new Promise(resolve => setTimeout(resolve, 1100))
-  expect(child.exitCode).toBeNull()
-  expect(child.signalCode).toBeNull()
+  await prints('ready\nstopping\nheard\n5999\nheard\n')
+  child.stdin.write('1')
+  await prints('ready\nstopping\nheard\n5999\nheard\n6000\n')
   child.kill('SIGINT')
   expect(await ended).toEqual([130, null])
-  expect(printed).toBe('ready\nstopping\n')
-}, 20_000)
+}, 30_000)

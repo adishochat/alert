@@ -23,7 +23,8 @@ const USAGE = `Use one of:
   npm run replay -- score                              print the results, without any call
   npm run replay -- find "<text>"                      search the downloaded posts
 Without --max-calls, cases and full use the saved answers only. With --ask-again too, they ask once more the questions whose
-answer is doubtful: it couldn't be read, had entries dropped, or needed more tries than the service makes.`
+answer is doubtful: it couldn't be read, had entries dropped, or needed more tries than the service makes. What failed on the
+first answers stays a fail.`
 
 const GROUP_MINUTES = 10
 // What a call takes, for counting how many a run needs.
@@ -34,7 +35,7 @@ interface Deps {
   dir: string; sources: Source[]; config: JudgeConfig; cases: Cases; instructions: Record<EngineName, string>
   makeEngines: () => Engine[]
   onInterrupt: (run: () => void) => void
-  fetchText: FetchText; clock: Clock; sleep: (ms: number) => Promise<unknown>; print: (line: string) => void
+  fetchText: FetchText; clock: Clock; elapsed: () => number; sleep: (ms: number) => Promise<unknown>; print: (line: string) => void
 }
 
 // Returns false when something is left to do. Throws when a command can't be understood or the download stops.
@@ -43,15 +44,18 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
   const { command, names, maxCalls, askAgain } = readArgs(args)
   const archive = new Archive(dir, sources)
 
-  // Each window three times, each time with a memory of its own.
-  async function runSets(span: Span, isFull: boolean, ask: Ask): Promise<Result> {
+  // Each window three times, each time with a memory of its own. And once more with `askFirst` where answers were replaced.
+  async function runSets(span: Span, isFull: boolean, ask: Ask, askFirst?: Ask): Promise<Result> {
     const withBackground = { from: span.from - HOUR, to: span.to }
     const missing = archive.missing(withBackground)
     const posts = archive.posts(withBackground)
     if (missing.length || !posts.some(post => post.at >= span.from)) return missing
     const base = isFull ? unpaced(config) : config
-    const run = (config: JudgeConfig): Promise<Run> =>
-      simulate({ posts, span, sources, config, ask, ...(isFull ? { groupMinutes: GROUP_MINUTES } : {}) })
+    const run = async (config: JudgeConfig): Promise<Run> => {
+      const runWith = (ask: Ask) => simulate({ posts, span, sources, config, ask, ...(isFull ? { groupMinutes: GROUP_MINUTES } : {}) })
+      const last = await runWith(ask)
+      return askFirst && last.replaced.claude.size + last.replaced.gemini.size ? { ...last, first: await runWith(askFirst) } : last
+    }
     return { both: await run(base), claude: await run(onlyEngine('claude', base)), gemini: await run(onlyEngine('gemini', base)) }
   }
 
@@ -88,7 +92,8 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
     })
     return new Answers({
       stopping: stopping.signal,
-      path: join(dir, 'answers.jsonl'), config, instructions: deps.instructions, maxCalls, askAgain, sleep: deps.sleep, print,
+      path: join(dir, 'answers.jsonl'), config, instructions: deps.instructions, maxCalls, askAgain, elapsed: deps.elapsed,
+      sleep: deps.sleep, print,
       engines: maxCalls ? deps.makeEngines() : [],
     })
   }
@@ -123,10 +128,10 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
   }
 
   async function score(): Promise<void> {
-    const { ask } = answersWith(0)
+    const { ask, askFirst } = answersWith(0)
     const results = []
-    for (const of of cases) results.push({ of, result: await runSets(of.window, false, ask) })
-    print(scoreText({ cases: results, full: await runSets(full, true, ask), toPrint, config }).trimEnd())
+    for (const of of cases) results.push({ of, result: await runSets(of.window, false, ask, askFirst) })
+    print(scoreText({ cases: results, full: await runSets(full, true, ask, askFirst), toPrint, config }).trimEnd())
   }
 
   function find(text: string): void {
@@ -182,13 +187,13 @@ export const replayEngines = (settings: Settings, config: JudgeConfig): Engine[]
   makeEngines(settings, config, { repeatBusy: false })
 
 // npm's shell can pass one Ctrl-C on twice, so a second one counts only after a second. Then it ends the program.
-export function onInterrupt(run: () => void): void {
+export function onInterrupt(run: () => void, elapsed = () => performance.now()): void {
   let first: number | undefined
   process.on('SIGINT', () => {
     if (first === undefined) {
-      first = performance.now()
+      first = elapsed()
       run()
-    } else if (performance.now() - first >= 1000) process.exit(130)
+    } else if (elapsed() - first >= 1000) process.exit(130)
   })
 }
 
@@ -200,8 +205,9 @@ async function main(): Promise<void> {
       dir: inRepository('replay/data'), config, cases: readCases(inRepository('replay/cases.json')),
       // The others keep no history.
       sources: readSources(inRepository('config/sources.json')).filter(source => source.kind === 'telegram'),
-      instructions: readInstructions(), makeEngines: () => replayEngines(readSettings(process.env), config), onInterrupt,
-      fetchText, clock: systemClock, sleep: ms => sleep(ms), print: line => console.log(line),
+      instructions: readInstructions(), makeEngines: () => replayEngines(readSettings(process.env), config),
+      onInterrupt: run => onInterrupt(run), fetchText, clock: systemClock, elapsed: () => performance.now(),
+      sleep: ms => sleep(ms), print: line => console.log(line),
     })
     if (!isDone) process.exitCode = 1
   } catch (error) {
