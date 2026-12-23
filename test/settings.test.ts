@@ -27,12 +27,13 @@ test('an empty environment gives a safe local setup', () => {
 test('every setting is read from its own name', () => {
   const env = { ...resend, ALERT_DB: 'x.db', HOST: '0.0.0.0', PORT: '8080', MONITOR_URL: 'https://monitor.example/ping', CLAUDE_BIN: '/opt/claude', GEMINI_MCP_URL: 'https://gemini.example/mcp',
     PUBLIC_URL: 'https://alert.example', REDIRECT_HOSTS: 'b.example', CLIENT_IP_HEADER: 'X-IP', RESEND_PUBLIC_SEGMENT_ID: 'segment-2',
-    TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET: 't-123', SIGNUP_OPEN: '0' }
+    TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET: 't-123', SIGNUP_OPEN: '0', ACCESSIBILITY_EMAIL: 'access@example.com' }
   expect(readSettings(env)).toEqual({
     dbPath: 'x.db', host: '0.0.0.0', port: 8080, mailMode: 'resend', mailFrom: 'Alert <alert@example.com>', ownerEmail: 'owner@example.com',
     resendApiKey: 'k-123', resendDomainId: 'domain-1', resendSegmentId: 'segment-1', monitorUrl: 'https://monitor.example/ping',
     claudeBin: '/opt/claude', geminiMcpUrl: 'https://gemini.example/mcp', publicUrl: 'https://alert.example', redirectHosts: ['b.example'],
     clientIpHeader: 'x-ip', publicSegmentId: 'segment-2', turnstileSiteKey: 'site', turnstileSecret: 't-123', signupOpen: false, signupHeld: false,
+    accessibilityEmail: 'access@example.com',
   })
 })
 
@@ -51,6 +52,10 @@ test.each(['0', '65536', '80.5', '1e3', ' 80', 'http'])('the port %j is refused 
   expect(() => readSettings({ PORT: port })).toThrow(/^PORT must be a whole number from 1 to 65535$/)
 })
 
+test('an accessibility address that is none is refused without showing it', () => {
+  expect(() => readSettings({ ACCESSIBILITY_EMAIL: 'Name <a@example.com>' })).toThrow(/^ACCESSIBILITY_EMAIL must be an email address$/)
+})
+
 test('an unknown mail mode is refused without showing it', () => {
   expect(() => readSettings({ MAIL_MODE: 'send' })).toThrow(/^MAIL_MODE must be log or resend$/)
 })
@@ -60,7 +65,7 @@ test('the example file reads like an empty environment', () => {
   expect(readSettings(example)).toEqual(readSettings({}))
   // No sender that Resend would refuse.
   expect(() => readSettings({ ...resend, ...example, MAIL_MODE: 'resend' })).toThrow(/MAIL_FROM/)
-  expect(Object.keys(example).sort()).toEqual(['ALERT_DB', 'CLAUDE_BIN', 'CLIENT_IP_HEADER', 'GEMINI_MCP_URL', 'HOST', 'MAIL_FROM', 'MAIL_MODE', 'MONITOR_URL',
+  expect(Object.keys(example).sort()).toEqual(['ACCESSIBILITY_EMAIL', 'ALERT_DB', 'CLAUDE_BIN', 'CLIENT_IP_HEADER', 'GEMINI_MCP_URL', 'HOST', 'MAIL_FROM', 'MAIL_MODE', 'MONITOR_URL',
     'OWNER_EMAIL', 'PORT', 'PUBLIC_URL', 'REDIRECT_HOSTS', 'RESEND_API_KEY', 'RESEND_DOMAIN_ID', 'RESEND_PUBLIC_SEGMENT_ID', 'RESEND_SEGMENT_ID',
     'SIGNUP_OPEN', 'TURNSTILE_SECRET', 'TURNSTILE_SITE_KEY'])
 })

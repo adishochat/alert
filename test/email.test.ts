@@ -39,6 +39,12 @@ test('the confirmation has its link as a button and as text', () => {
   expect(text).toContain(link)
 })
 
+test('each email has its subject as its title', () => {
+  expect(render().html).toContain(`<title>${render().subject}</title>`)
+  const { subject, html } = renderConfirmation('https://alert.example.com/confirm?t=abc')
+  expect(html).toContain(`<title>${subject}</title>`)
+})
+
 test('first report', () => {
   const m = render()
   expect(m.subject).toBe('🔴 דיווח: 4 חמושים ליד גבול סוריה, כוחות הוקפצו')
@@ -272,8 +278,9 @@ test.each(['http://t.me/a/1', 'javascript:alert(1)', 'https://t.me/a/1\nhttps://
 })
 
 test('the layout escapes the preview, follows the colour scheme and takes a body', () => {
-  const html = layout({ preview: '<{x}>', bodyHtml: '<p>שלום</p>' })
+  const html = layout({ title: 'א<{ב}', preview: '<{x}>', bodyHtml: '<p>שלום</p>' })
   expect(html).toContain('&lt;&#123;x}&gt;')
+  expect(html).toContain('<title>א&lt;&#123;ב}</title>')
   expect(html).toContain('<p>שלום</p>')
   expect(html).toContain('<meta name="color-scheme" content="light dark">')
   expect(html).toContain('prefers-color-scheme: dark')

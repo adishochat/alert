@@ -149,17 +149,18 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
     kind.next, '──────────', detected, notOfficial, `${unsubscribe}: ${UNSUBSCRIBE}`,
   ].join('\n')
 
-  return { subject, preview: asText(preview), html: layout({ preview, bodyHtml }), text }
+  return { subject, preview: asText(preview), html: layout({ title: subject, preview, bodyHtml }), text }
 }
 
-// `preview` is plain text; `bodyHtml` is put in as it is. The classes are what the dark version recolours.
-export function layout(parts: { preview: string; bodyHtml: string }): string {
+// `title` and `preview` are plain text; `bodyHtml` is put in as it is. The classes are what the dark version recolours.
+export function layout(parts: { title: string; preview: string; bodyHtml: string }): string {
   return `<!doctype html>
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<title>${asHtml(parts.title)}</title>
 <style>
 @media (prefers-color-scheme: dark) {
   .page { background: ${dark.page} !important }
@@ -188,6 +189,7 @@ ${parts.bodyHtml}
 
 export function renderConfirmation(link: string): Omit<Rendered, 'preview'> {
   const heading = 'נשארה לחיצה אחת', button = 'אישור ההרשמה'
+  const subject = 'אישור הרשמה להתראה'
   const lead = 'כדי לסיים את ההרשמה להתראות, צריך לאשר שהכתובת הזו שלך.'
   const small = 'הקישור תקף ל-48 שעות. אם לא נרשמת, אפשר להתעלם מהמייל הזה ולא יישלח דבר נוסף.'
   const bodyHtml = [
@@ -198,8 +200,8 @@ export function renderConfirmation(link: string): Omit<Rendered, 'preview'> {
     `<p class="secondary" style="margin:8px 0 0;font-size:13px;color:${light.secondary}">${small}</p>`,
   ].join('\n')
   return {
-    subject: 'אישור הרשמה להתראה',
-    html: layout({ preview: 'נשארה לחיצה אחת לסיום ההרשמה', bodyHtml }),
+    subject,
+    html: layout({ title: subject, preview: 'נשארה לחיצה אחת לסיום ההרשמה', bodyHtml }),
     text: [heading, '', lead, '', `${button}: ${link}`, '', small].join('\n'),
   }
 }
