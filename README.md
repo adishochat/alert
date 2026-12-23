@@ -79,6 +79,9 @@ Settings go in `.env`, or in the environment. Never commit `.env`.
 
 Use an outside monitor. A server that is down can't tell you so.
 
+To see that mail arrives, run `npm run test-alert` in `resend` mode. It sends a made-up alert, with `בדיקת מערכת` as the
+quoted text, to your segment, and refuses if the segment has more than two contacts.
+
 ## Sources
 
 The sources are in `config/sources.json`. Restart after a change. Each one has:
