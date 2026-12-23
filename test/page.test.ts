@@ -11,7 +11,7 @@ const render = (version: Version, more: Partial<PageState> = {}) =>
 const seen = (html: string) => html.replace(/<(style|script)\b.*?<\/\1>/gs, '').replace(/<\/?bdi>/g, '').replace(/<[^>]*>/g, '\n')
 
 const own: Record<Version, readonly string[]> = {
-  form: [COPY.form.label, COPY.form.button, COPY.form.note],
+  form: [COPY.form.label, COPY.form.button],
   accessibility: [COPY.accessibility.heading, COPY.accessibility.intro, COPY.accessibility.updated,
     ...COPY.accessibility.sections.flatMap(({ heading, items }) => [heading, ...items])],
   ...Object.fromEntries(Object.entries(COPY.cards).map(([name, { heading, lines }]) => [name, [heading, ...lines]])) as Record<keyof typeof COPY.cards, string[]>,
@@ -22,12 +22,12 @@ test.each(VERSIONS)("%s shows its strings and no other version's", version => {
   for (const text of own[version]) expect(page).toContain(escapeHtml(text))
   for (const other of VERSIONS) for (const text of own[other])
     if (!own[version].some(mine => mine.includes(text)) && text !== COPY.form.button && text !== COPY.accessibility.heading) expect(page).not.toContain(escapeHtml(text))
-  for (const text of [COPY.title, COPY.lead, COPY.code, ...COPY.know.flat()]) expect(page).toContain(escapeHtml(text))
+  for (const text of [COPY.title, COPY.lead, COPY.code, ...COPY.know]) expect(page).toContain(escapeHtml(text))
 })
 
-test.each(VERSIONS)('the sample and the lists show only with the form: %s', version => {
+test.each(VERSIONS)('the sample shows only with the form: %s', version => {
   const page = seen(render(version))
-  for (const text of [COPY.sample.heading, COPY.sample.subject, COPY.sample.preview, ...COPY.lists.flatMap(list => [list.heading, ...list.items])])
+  for (const text of [COPY.sample.heading, COPY.sample.subject, COPY.sample.preview])
     expect(page.includes(escapeHtml(text))).toBe(version === 'form')
 })
 

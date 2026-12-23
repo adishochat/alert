@@ -98,7 +98,7 @@ addEventListener('pageshow', event => {
 
 const STYLE = `
 :root{color-scheme:light dark;--top:#F5F8FC;--bottom:#E1EAF4;--card:#ffffff;--text:#0b1320;--soft:#4b5563;--line:#d3dde8;--button:#0071EC;
---focus:#0062CE;--red:#D70015;--field:#ffffff;--edge:#7d8b9c;--band:#1F4E5F;--foam:#EAF2F2;--dim:#b9d3d8}
+--focus:#0062CE;--red:#D70015;--field:#ffffff;--edge:#7d8b9c;--band:#1F4E5F;--dim:#b9d3d8}
 @media(prefers-color-scheme:dark){:root{--top:#070B16;--bottom:#111A2E;--card:#1C1C1E;--text:#ffffff;--soft:#b4bccb;--line:#333b4c;--button:#0974DF;
 --focus:#3F9EFF;--red:#FF6961;--field:#0f131b;--edge:#77829a;--band:#143a46}}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -131,7 +131,7 @@ main a{color:var(--focus)}
 button:disabled{opacity:.6;cursor:default}
 input:focus-visible,button:focus-visible,main a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .wave{display:block;width:100%;height:20px;margin-bottom:-1px;fill:var(--band)}
-footer{background:var(--band);color:var(--dim);font-size:15px}footer p{margin-bottom:10px}footer b{color:var(--foam)}footer a{color:#ffffff}
+footer{background:var(--band);color:var(--dim);font-size:15px}footer p{margin-bottom:10px}footer a{color:#ffffff}
 footer a:focus-visible{outline:3px solid #ffffff;outline-offset:2px}
 `
 
@@ -140,7 +140,7 @@ const text = escapeHtml
 const line = (value: string) => text(value).replace(/[\w.]+@[\w.]+/g, address => `<bdi>${address}</bdi>`)
 
 function form({ email = '', error, siteKey }: PageState): string {
-  const { label, placeholder, button, note } = COPY.form
+  const { label, placeholder, button } = COPY.form
   const wrong = error === 'address' ? ' aria-invalid="true" aria-describedby="error"' : ''
   const message = (of: typeof error) => error === of && of ? `<p class="error" id="error" role="alert">${text(COPY.errors[of])}</p>\n` : ''
   return `<form class="card" id="join" method="post" action="/subscribe">
@@ -149,11 +149,8 @@ function form({ email = '', error, siteKey }: PageState): string {
 ${message('address')}<div class="cf-turnstile" data-sitekey="${text(siteKey)}" data-language="he" data-size="flexible" data-appearance="interaction-only" data-before-interactive-callback="checkNeedsPerson" data-after-interactive-callback="checkIsDone"></div>
 ${message('person')}<button${error === 'person' ? ' aria-describedby="error"' : ''}>${button}</button>
 <p class="soft" id="wait" role="status"></p>
-<p class="soft">${note}</p>
 </form>
-<section class="card"><h2>${COPY.sample.heading}</h2><p><strong>${text(COPY.sample.subject)}</strong></p><p class="soft">${text(COPY.sample.preview)}</p></section>
-${COPY.lists.map(({ heading, items }) =>
-    `<section class="card"><h2>${heading}</h2><ul>${items.map(item => `<li>${text(item)}</li>`).join('')}</ul></section>`).join('\n')}`
+<section class="card"><h2>${COPY.sample.heading}</h2><p><strong>${text(COPY.sample.subject)}</strong></p><p class="soft">${text(COPY.sample.preview)}</p></section>`
 }
 
 function statement(contact: string): string {
@@ -208,7 +205,7 @@ ${version === 'form' ? form(state) : version === 'accessibility' ? statement(sta
 </main>
 <svg class="wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26C150 4 300 4 450 22S750 44 900 24 1110 8 1200 20V46H0Z"/></svg>
 <footer><div>
-${COPY.know.map(([strong, rest]) => `<p><b>${text(strong)}</b> ${text(rest)}</p>`).join('\n')}
+${COPY.know.map(value => `<p>${text(value)}</p>`).join('\n')}
 <p><a href="/accessibility">${COPY.accessibility.heading}</a></p>
 <p><a href="${CODE_URL}" rel="noopener">${COPY.code}</a></p>
 </div></footer>
