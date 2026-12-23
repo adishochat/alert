@@ -46,10 +46,11 @@ As it comes, it's in `log` mode: it prints each alert's subject and sends nothin
 
 ```sh
 curl -i localhost:4400/ready     # 200 once it has started
-curl -i localhost:4400/health    # 200 while sources are read and an engine answers, else 503
+curl -i localhost:4400/health    # 200 while all is well, else 503
 ```
 
-`/health` says in a few fixed words what is wrong. An engine that is on gets a small test question at the start and once
+`/health` answers 503 when no source was read for 3 minutes, no engine is answering, the last mail check failed or the
+database doesn't work. It says which in a few fixed words. An engine that is on gets a small test question at the start and once
 an hour when there is nothing else to ask it. The test counts toward that engine's daily cap.
 
 `Ctrl-C` or `SIGTERM` stops it. What it has read is kept in the database, so a restart goes on where it stopped.
@@ -87,7 +88,7 @@ The sources are in `config/sources.json`. Restart after a change. Each one has:
 - `kind`: `telegram` or `rss`.
 - `url`: for Telegram, the channel's public page, `https://t.me/s/<channel>`; for RSS, the feed.
 - `intervalSeconds`: how often to read it.
-- `cut`: optional. Text where each post is cut off, such as a channel's fixed ending.
+- `cut`: optional. A list of texts. Each post is cut off where the first of them appears, such as a channel's fixed ending.
 
 The word check, the strict phrases and the instructions to the engines were written for Hebrew and English sources
 about Israel. They are in `src/words.ts` and `prompts/`.

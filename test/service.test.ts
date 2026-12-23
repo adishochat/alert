@@ -22,6 +22,8 @@ import type { EngineName } from '../src/store.ts'
 const NOW = Date.parse('2026-12-22T12:00:00Z')
 const TITLE = '4 חמושים ליד גבול סוריה, כוחות הוקפצו'
 const REPORT = 'לפני זמן קצר זוהו 4 חשודים חמושים באזור גבול סוריה-ישראל'
+// For wherever an engine might be built from the settings: nothing is there to run, so no test can call a real one.
+const NO_CLAUDE = '/nonexistent/claude'
 const CONFIG = readJudgeConfig(fileURLToPath(new URL('../config/judge.json', import.meta.url)))
 
 type Service = ReturnType<typeof buildService>
@@ -100,7 +102,7 @@ const settings = (change: Partial<Settings> = {}): Settings => ({
     RESEND_API_KEY: 'made-up-key', RESEND_DOMAIN_ID: 'made-up-domain', RESEND_SEGMENT_ID: 'made-up-segment',
     ALERT_DB: join(dir, 'alert.db'),
   }),
-  port: 0, ...change,
+  port: 0, claudeBin: NO_CLAUDE, ...change,
 })
 
 interface Parts {
@@ -341,7 +343,7 @@ test('an engine without access is not built', () => {
   const data = join(dir, 'data')
   const at = (change: Partial<Settings>) => makeEngines(settings({ dbPath: join(data, 'alert.db'), ...change }), CONFIG)
   expect(at({ claudeBin: '', geminiMcpUrl: '' })).toEqual([])
-  expect(at({ claudeBin: 'claude', geminiMcpUrl: 'https://mcp.example.com/x' }).map(e => e.name)).toEqual(['claude', 'gemini'])
+  expect(at({ claudeBin: NO_CLAUDE, geminiMcpUrl: 'https://mcp.example.com/x' }).map(e => e.name)).toEqual(['claude', 'gemini'])
   expect(existsSync(join(data, 'empty'))).toBe(true)
   expect(statSync(data).mode & 0o777).toBe(0o700)
   expect(statSync(join(data, 'empty')).mode & 0o777).toBe(0o700)
@@ -349,8 +351,9 @@ test('an engine without access is not built', () => {
 
 test('a bad setting ends the program with one line and no stack', () => {
   const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
-  const run = spawnSync(process.execPath, [main], {
-    encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, MAIL_MODE: 'post', ALERT_DB: join(dir, 'x.db') },
+  const run = spawnSync(process.execPath, ['--import', preload(), main], {
+    encoding: 'utf8', timeout: 30_000,
+    env: { PATH: process.env.PATH, MAIL_MODE: 'post', ALERT_DB: join(dir, 'x.db'), CLAUDE_BIN: NO_CLAUDE },
   })
   expect(run.status).toBe(1)
   expect(run.stdout.trim().split('\n')).toEqual(['{"event":"not started","reason":"MAIL_MODE must be log or resend"}'])
@@ -359,7 +362,7 @@ test('a bad setting ends the program with one line and no stack', () => {
 
 // The program itself, in a process of its own. Its fetch never answers, so nothing leaves the machine.
 const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url))
-const preload = (code: string) => `data:text/javascript,${encodeURIComponent(`globalThis.fetch = () => new Promise(() => {}); ${code}`)}`
+const preload = (code = '') => `data:text/javascript,${encodeURIComponent(`globalThis.fetch = () => new Promise(() => {}); ${code}`)}`
 
 async function freePort(): Promise<number> {
   const probe = createServer().listen(0, '127.0.0.1')
@@ -405,7 +408,7 @@ test('a port that is taken ends the program with one line', async () => {
   const holder = createServer().listen(0, '127.0.0.1')
   await once(holder, 'listening')
   // With an engine on, so that there would be something to leave behind.
-  const program = run((holder.address() as AddressInfo).port, '', 'claude')
+  const program = run((holder.address() as AddressInfo).port, '', NO_CLAUDE)
   expect(await program.ended).toEqual({ code: 1, events: ['not started'] })
   holder.close()
 }, 20_000)
@@ -444,3 +447,41 @@ test('a second copy on the same port and database does nothing, and leaves nothi
   await wait(MINUTE)
   expect(broadcasts).toHaveLength(1)
 })
+
+// Through npm, as the README starts it. The settings are all given, so that a .env file changes none of them.
+test.each([
+  ['SIGTERM to npm alone', 'SIGTERM', 1],
+  ['Ctrl-C, which reaches npm and the program', 'SIGINT', -1],
+] as const)('npm start ends with nothing left: %s', async (_, signal, sign) => {
+  vi.useRealTimers()
+  const port = await freePort()
+  const npm = spawn('npm', ['start'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), detached: true, stdio: ['ignore', 'pipe', 'ignore'],
+    env: {
+      PATH: process.env.PATH, HOME: dir, npm_config_update_notifier: 'false', NODE_OPTIONS: `--import=${preload()}`,
+      MAIL_MODE: 'log', HOST: '127.0.0.1', PORT: String(port), ALERT_DB: join(dir, 'alert.db'), CLAUDE_BIN: '',
+      GEMINI_MCP_URL: '', MONITOR_URL: '',
+    },
+  })
+  // npm leads a process group of its own, which everything it starts belongs to.
+  const left = () => {
+    try {
+      return process.kill(-npm.pid!, 0)
+    } catch {
+      return false
+    }
+  }
+  let printed = ''
+  npm.stdout!.on('data', chunk => { printed += chunk })
+  try {
+    await vi.waitFor(() => expect(printed).toContain('"started"'), { timeout: 10_000 })
+    process.kill(sign * npm.pid!, signal)
+    await vi.waitFor(() => expect(left()).toBe(false), { timeout: 5000, interval: 50 })
+    expect(printed.match(/"stopp(ing|ed)"/g)).toEqual(['"stopping"', '"stopped"'])
+    const again = createServer().listen(port, '127.0.0.1')
+    await once(again, 'listening')
+    again.close()
+  } finally {
+    if (left()) process.kill(-npm.pid!, 'SIGKILL')
+  }
+}, 30_000)
