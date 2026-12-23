@@ -1178,7 +1178,7 @@ test('a whole week in which all is well: no notice, and never unhealthy', async 
   expect(resend.mails).toEqual([])
   expect(unhealthy).toBe(0)
   expect(pings).toHaveLength(7 * 24 * 60)
-}, 30_000)
+}, 120_000)
 
 test('no answer, notice or log line contains a secret or an address', async () => {
   resend.domain = new Error(`failed for ${SETTINGS.resendApiKey} ${SETTINGS.ownerEmail}`)

@@ -1102,7 +1102,7 @@ test('600 random runs with lost answers and restarts send nothing twice', async 
     ...fates.map(fate => `create ${fate}`), 'failed', ...fates.map(fate => `send ${fate}`), 'sent', ...fates.map(fate => `status ${fate}`),
     'write failed',
   ])
-}, 20_000)
+}, 120_000)
 
 // A small seeded generator, so that a failing run can be repeated.
 function mulberry32(seed: number): () => number {

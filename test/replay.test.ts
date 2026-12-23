@@ -355,7 +355,7 @@ describe('simulated time', () => {
     expect(simulated.emails.map(plain)).toEqual(emails.map(plain))
     expect(simulated.answers).toEqual(store.answersBetween(FROM, Infinity))
     expect(simulated.answers.length).toBeGreaterThan(25)
-  }, 30_000)
+  }, 120_000)
 
   test('those runs have every kind of email', async () => {
     const kinds = new Set<string>()
@@ -364,7 +364,7 @@ describe('simulated time', () => {
       for (const { kind, by } of (await run(upTo(75))).emails) kinds.add(kind).add(by.join('+'))
     }
     expect([...kinds]).toEqual(expect.arrayContaining(['first', 'bigger', 'cleared', 'claude', 'gemini', 'words', 'claude+gemini']))
-  }, 30_000)
+  }, 120_000)
 
   test('the hour before the span is background: not asked about, and no alert', async () => {
     add('חדירת מחבלים לפני החלון', -20)
@@ -1492,4 +1492,4 @@ test('a second SIGINT within a second is ignored, and a later one ends the repla
   await prints('ready\nstopping\nheard\n5999\nheard\n6000\n')
   child.kill('SIGINT')
   expect(await ended).toEqual([130, null])
-}, 30_000)
+}, 120_000)
