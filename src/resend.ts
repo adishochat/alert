@@ -10,6 +10,10 @@ export class ResendError extends Error {
     this.name = 'ResendError'
     this.status = status
   }
+  // A clear no. 429 only says to come back later.
+  get refused(): boolean {
+    return this.status !== null && this.status < 500 && this.status !== 429
+  }
 }
 
 const STATUSES = ['draft', 'scheduled', 'queued', 'sent', 'canceled'] as const

@@ -20,7 +20,9 @@ interface Deps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
   // Milliseconds from any start. All waits and ages use it, because the clock may be set while the service runs.
   elapsed?: () => number
-  onFailed: (e: EmailRow) => void
+  // `answer` is what Resend last said about the email, in fixed words and a status.
+  onFailed: (e: EmailRow, answer: string) => void
+  onRefused?: (e: EmailRow, answer: string) => void        // at the second clear refusal in a row; it's still tried
   onSent?: (e: EmailRow) => void
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
@@ -30,6 +32,8 @@ interface Turn {
   deadline: number                                         // when the email is 30 minutes old
   next: number                                             // when it's due; -Infinity if it was never tried
   failures: number
+  refusals: number                                         // clear ones in a row
+  answer: string                                           // what Resend last said
   moreLooks: number
   unsureUntil: number                                      // until then, a draft may still go out by itself
   draftId?: string
@@ -101,7 +105,8 @@ export class Mailer {
     // The send of a draft found at start may have been under way when the process ended.
     const unsureUntil = now + UNSURE_MS
     return {
-      deadline: now + GIVE_UP_AFTER_MS - age, failures: 0, moreLooks: MORE_LOOKS, unsureUntil,
+      deadline: now + GIVE_UP_AFTER_MS - age, failures: 0, refusals: 0, answer: 'none since the start', moreLooks: MORE_LOOKS,
+      unsureUntil,
       next: broadcastId ? unsureUntil : attempts ? now : -Infinity,
     }
   }
@@ -114,17 +119,28 @@ export class Mailer {
         if (!state) return
         // Kept until it's saved. Whatever the store does, nothing more is asked or told about this email.
         turn.end = { state, sentAt: state === 'sent' ? this.deps.clock.now() : null }
-        this.tell({ ...email, ...turn.end })
+        const { onSent, onFailed } = this.deps, ended = { ...email, ...turn.end }
+        this.tell(() => state === 'sent' ? onSent?.(ended) : onFailed(ended, turn.answer))
       }
       this.save(email, turn.end)
       this.turns.delete(email.id)
     } catch (error) {
       this.log(turn.end ? 'email state not saved' : 'email not sent yet', { email: email.id, error })
+      this.noteAnswer(email, turn, error)
       const now = this.elapsed(), usual = WAITS_MS[turn.failures++] ?? MINUTE
       const next = now + Math.max(usual, email.broadcastId ? SETTLE_MS : 0)
       // The end doesn't wait for the next try.
       turn.next = isLate ? now + MINUTE : Math.min(next, Math.max(turn.deadline, now + SETTLE_MS))
     }
+  }
+
+  // One refusal may only mean that the broadcast has already gone out. The next try reads its status first, so a second
+  // one in a row doesn't mean that.
+  private noteAnswer(email: EmailRow, turn: Turn, error: unknown): void {
+    const { onRefused } = this.deps
+    if (error instanceof ResendError) turn.answer = error.status === null ? 'no clear answer' : `HTTP ${error.status}`
+    turn.refusals = error instanceof ResendError && error.refused ? turn.refusals + 1 : 0
+    if (turn.refusals === 2) this.tell(() => onRefused?.({ ...email }, turn.answer))
   }
 
   // Returns how the email ended, or undefined if it's too early to say or the mailer was stopped. An error means another try.
@@ -143,7 +159,7 @@ export class Mailer {
       return 'sent'
     }
     if (email.broadcastId) {
-      const end = endOf(await resend.broadcastStatus(email.broadcastId))
+      const end = endOf(turn, await resend.broadcastStatus(email.broadcastId))
       if (end) return end
     } else {
       // If this answer is lost, the next try makes another draft. One that nobody sends reaches no one.
@@ -151,6 +167,7 @@ export class Mailer {
         segmentId: settings.resendSegmentId, from: settings.mailFrom, name: `alert ${email.id}`,
         subject: email.subject, html: email.html, text: email.text,
       })
+      turn.refusals = 0
       this.save(email, { state: 'drafted', broadcastId: turn.draftId })
     }
     if (this.stopped) return undefined
@@ -168,14 +185,14 @@ export class Mailer {
   // Shows only whether the broadcast went out. If not, or if the status can't be read, the send may still be under way.
   private async earlyLook(resend: Resend, broadcastId: string, turn: Turn): Promise<'sent' | 'failed' | undefined> {
     turn.next = turn.unsureUntil
-    return endOf(await resend.broadcastStatus(broadcastId).catch(() => 'draft' as const))
+    return endOf(turn, await resend.broadcastStatus(broadcastId).catch(() => 'draft' as const))
   }
 
   // Too late to send, but a broadcast may have gone out with every answer about it lost.
   private async lastLook(resend: Resend, { broadcastId }: EmailRow, turn: Turn): Promise<'sent' | 'failed'> {
     if (!broadcastId) return 'failed'
     try {
-      return endOf(await resend.broadcastStatus(broadcastId)) ?? 'failed'
+      return endOf(turn, await resend.broadcastStatus(broadcastId)) ?? 'failed'
     } catch (error) {
       if (turn.moreLooks-- > 0) throw error
       return 'failed'
@@ -183,10 +200,8 @@ export class Mailer {
   }
 
   // The callback may be async, and a rejection nobody handles ends the process. Nothing waits for it.
-  private tell(email: EmailRow): void {
-    const { onSent, onFailed } = this.deps
-    const callback = email.state === 'sent' ? onSent : onFailed
-    new Promise(resolve => resolve(callback?.(email))).catch(error => this.log('mail callback failing', { error }))
+  private tell(callback: () => unknown): void {
+    new Promise(resolve => resolve(callback())).catch(error => this.log('mail callback failing', { error }))
   }
 
   private save(email: EmailRow, change: Partial<EmailRow>): void {
@@ -221,9 +236,10 @@ export class Mailer {
 }
 
 // How an email whose broadcast has this status ended. Undefined while it can still be sent.
-function endOf(status: BroadcastStatus): 'sent' | 'failed' | undefined {
-  if (status === 'canceled') return 'failed'
-  return status === 'draft' ? undefined : 'sent'
+function endOf(turn: Turn, status: BroadcastStatus): 'sent' | 'failed' | undefined {
+  if (status !== 'canceled') return status === 'draft' ? undefined : 'sent'
+  turn.answer = 'the broadcast was canceled'
+  return 'failed'
 }
 
 const realSleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {

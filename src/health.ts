@@ -1,10 +1,11 @@
 // Decides whether the service is healthy, tests an engine that no real call has shown to work, and tells the owner once
 // about each problem.
-import { HOUR, israelDay, MINUTE, type Clock } from './clock.ts'
+import { hhmm, HOUR, israelDay, MINUTE, type Clock } from './clock.ts'
 import type { Reader, SourceStatus } from './reader.ts'
+import { ResendCheck, type ResendTrouble } from './resend-check.ts'
 import { ResendError, type Resend } from './resend.ts'
 import type { Settings } from './settings.ts'
-import type { EngineErrorReason, EngineName, Store } from './store.ts'
+import type { EmailRow, EngineErrorReason, EngineName, Store } from './store.ts'
 import type { EngineStatus, Workers } from './workers.ts'
 
 const ENGINES = ['claude', 'gemini'] as const
@@ -19,9 +20,12 @@ const ENGINE_AFTER = { claude: [10 * MINUTE, '10 minutes'], gemini: [6 * HOUR, '
 // Timers don't ring to the millisecond. Without this, a test due every minute could run every second minute.
 const SLACK_MS = 5_000
 const PING_LIMIT_MS = 10_000
-const BLIP_COUNTS_AFTER_MS = 10 * MINUTE, DATABASE_AFTER_MS = 10 * MINUTE
-const AGAIN_AFTER_MS = 3 * HOUR                          // between two notices for one key
-const NOT_HELD_BACK = new Set<NoticeKey>(['send-failed', 'claude-cap', 'gemini-cap', 'email-cap'])
+const DATABASE_AFTER_MS = 10 * MINUTE, DATABASE_RECOVERED_AFTER_MS = 10 * MINUTE
+const NOT_OUT_AFTER_MS = 5 * MINUTE                      // for an alert and for a notice
+const STALE_AFTER_MS = 4 * HOUR, LONGEST_LOOK_MS = 5 * MINUTE
+// These come and go, so there are at least 3 hours between two notices for one of them.
+const HELD_BACK = new Set<NoticeKey>(['telegram', 'stale', 'claude', 'gemini', 'resend', 'database'])
+const AGAIN_AFTER_MS = 3 * HOUR
 const TROUBLE_LOGGED_MS = 10 * MINUTE
 
 // Anyone may read these, so they name no source and repeat no error.
@@ -29,26 +33,27 @@ const NOT_READ = 'no source read for 3 minutes'
 const NO_ENGINE = 'no engine is answering'
 const REFUSED = 'the mail service refused the last check'
 const NO_DATABASE = 'the database is not working'
+const NOT_FRESH = 'no fresh post for 4 hours'
+const ALERT_NOT_OUT = 'an alert has not gone out'
+const NOTICE_NOT_OUT = 'a notice to the owner has not gone out'
 
 export interface HealthAnswer { healthy: boolean; reasons: string[]; lastReadAt: number | null; mailMode: 'log' | 'resend' }
-export type NoticeKey = `source:${string}` | 'telegram' | 'claude' | 'gemini' | 'claude-cap' | 'gemini-cap' | 'email-cap'
-  | 'resend' | 'send-failed' | 'database'
+export type NoticeKey = `source:${string}` | `send-failed:${number}` | 'telegram' | 'stale' | 'claude' | 'gemini'
+  | 'claude-cap' | 'gemini-cap' | 'email-cap' | 'resend' | 'database'
 
-type ResendTrouble = 'unreachable' | 'key or domain' | 'contact missing' | 'unsubscribed'
 interface Notice { since: number; sent: boolean; text: string; kind?: ResendTrouble }
 interface Told { at: number; kind?: ResendTrouble }      // the last notice sent for a key
-// The last Resend check. `kind` is what counts as wrong; `blipSince` is since when it has had no clear answer.
-interface Check { at: number; kind: ResendTrouble | null; blipSince: number | null }
-type Finding = { kind: ResendTrouble; text: string; blip?: boolean } | null
 
 interface Deps {
-  reader: Pick<Reader, 'status'>; workers: Pick<Workers, 'status' | 'test'>; resend: Resend | null
+  reader: Pick<Reader, 'status' | 'lastFreshAt'>; workers: Pick<Workers, 'status' | 'test'>; resend: Resend | null
   store: Store; settings: Settings; clock: Clock; ping: (url: string) => Promise<void>
   log?: (event: string, fields?: Record<string, unknown>) => void
 }
 
 export class Health {
   private deps: Deps
+  private resend: Resend | null                          // null when nothing is sent, so there is nothing to check
+  private resendCheck: ResendCheck | null
   private startedAt: number
   private running = false
   // The open notices, and the last one sent for each key. Kept as one stored value; once that has been read, this copy
@@ -59,8 +64,12 @@ export class Health {
   private unsaved = false
   private recoveredUnread = new Set<NoticeKey>()         // recovered before the stored notices could be read
   private sending = new Set<Notice>()
-  private check: Check | undefined
-  private databaseFailingSince: number | null = null
+  private unsent = new Map<number, number>()             // the alerts that wait to be sent, by id: when each was made
+  private freshAt: number | null = null                  // the last fresh post that a look has seen
+  private postsLookedAt: number
+  private withoutFreshMs = 0
+  private databaseFailingSince: number | null = null     // until it has worked for 10 minutes in a row
+  private databaseWorksSince: number | null              // null = the last look failed
   private outages: [number, number][] = []               // when sources couldn't be judged because of the database
   private goodSince = new Map<NoticeKey, number>()       // since when a source hasn't been seen failing
   private atStart = true                                 // until the first engine tests
@@ -72,7 +81,13 @@ export class Health {
 
   constructor(deps: Deps) {
     this.deps = deps
-    this.startedAt = deps.clock.now()
+    const { resend, settings, clock, store } = deps
+    this.startedAt = this.postsLookedAt = this.databaseWorksSince = clock.now()
+    this.resend = settings.mailMode === 'resend' ? resend : null
+    this.resendCheck = this.resend && new ResendCheck({
+      resend: this.resend, settings, clock,
+      save: check => this.guarded('store failing', () => store.setValue('health:resend', JSON.stringify(check))),
+    })
     this.load()
   }
 
@@ -91,8 +106,16 @@ export class Health {
       return status?.on && !status.capped && status.lastOkAt !== null && status.failingSince === null
     })
     if (!answering) reasons.push(NO_ENGINE)
-    if (this.resend() && this.check?.kind) reasons.push(REFUSED)
-    if (this.databaseFailingSince !== null) reasons.push(NO_DATABASE)
+    if (this.notices.has('stale')) reasons.push(NOT_FRESH)
+    if (this.resendCheck?.failed) reasons.push(REFUSED)
+    if (this.databaseWorksSince === null || this.notices.has('database')) reasons.push(NO_DATABASE)
+    // Then the monitor's pings stop, which is the only way to tell the owner without Resend.
+    const isLate = (since: number) => Math.abs(now - since) >= NOT_OUT_AFTER_MS
+    if ([...this.notices.keys()].some(isLostAlert) || [...this.unsent.values()].some(isLate)) reasons.push(ALERT_NOT_OUT)
+    // One that was held back has its 5 minutes from when it may go out.
+    const isStuck = ([key, notice]: [NoticeKey, Notice]) => !notice.sent && isLate(notice.since)
+      && !this.heldBack(key, notice, AGAIN_AFTER_MS + NOT_OUT_AFTER_MS)
+    if ([...this.notices].some(isStuck)) reasons.push(NOTICE_NOT_OUT)
     return { healthy: !reasons.length, reasons, lastReadAt, mailMode: this.deps.settings.mailMode }
   }
 
@@ -102,6 +125,7 @@ export class Health {
     try {
       await this.step('database notice failing', () => this.watchDatabase())
       this.load()
+      this.guarded('store failing', () => this.watchAlerts())
       this.expire()
       if (this.unsaved) this.save()
       // Those made during this minute have had their try.
@@ -109,10 +133,13 @@ export class Health {
       await this.step('engine tests failing', () => this.testEngines())
       this.atStart = false
       await this.step('source notices failing', () => this.watchSources())
+      await this.step('source notices failing', () => this.watchPosts())
       await this.step('engine notices failing', () => this.watchEngines())
       await this.step('Resend check failing', () => this.checkResend())
       await this.step('notices failing', async () => {
-        for (const [key, notice] of waiting) if (this.notices.get(key) === notice) await this.send(key, notice)
+        // When one goes out at last, Resend may be well again.
+        for (const [key, notice] of waiting)
+          if (this.notices.get(key) === notice && await this.send(key, notice)) this.resendCheck?.soon()
       })
       await this.step('monitor ping failed', () => this.ping())
     } finally {
@@ -130,6 +157,33 @@ export class Health {
       if (!this.loaded) this.recoveredUnread.add(key)
       if (this.notices.delete(key)) this.save()
     })
+  }
+
+  // Alerts
+
+  // Resend has refused it twice in a row. `answer` is what it said, in fixed words.
+  async alertRefused(email: EmailRow, answer: string): Promise<void> {
+    if (!this.notices.has(lostAlert(email.id))) this.resendCheck?.soon()
+    await this.notice(lostAlert(email.id), `Resend refused an alert, so it may not have gone out: ${named(email)}. Resend's answer: `
+      + `${answer}. It is tried again until 30 minutes after it was made. ${WHERE_TO_LOOK}`)
+  }
+
+  async alertFailed(email: EmailRow, answer: string): Promise<void> {
+    await this.notice(lostAlert(email.id), `An alert may not have gone out, and was given up: ${named(email)}. Resend's last `
+      + `answer: ${answer}. ${WHERE_TO_LOOK}`)
+  }
+
+  alertSent({ id }: EmailRow): void {
+    this.unsent.delete(id)
+    this.recovered(lostAlert(id))
+  }
+
+  // A notice about a lost alert stays open until it has gone out and the alert has ended. So there is never a second one,
+  // and all that time the service is unhealthy.
+  private watchAlerts(): void {
+    this.unsent = new Map(this.deps.store.unsentEmails().map(({ id, createdAt }) => [id, createdAt]))
+    const waiting = new Set([...this.unsent.keys()].map(lostAlert))
+    for (const [key, { sent }] of this.notices) if (isLostAlert(key) && sent && !waiting.has(key)) this.recovered(key)
   }
 
   // Engines
@@ -234,6 +288,26 @@ export class Health {
     }
   }
 
+  // Pages that stand still, or a clock that is off, look like a quiet day.
+  private async watchPosts(): Promise<void> {
+    const { reader } = this.deps, { lastFreshAt } = reader
+    const now = this.now(), passed = now - this.postsLookedAt
+    this.postsLookedAt = now
+    if (lastFreshAt !== this.freshAt) {
+      this.freshAt = lastFreshAt
+      this.withoutFreshMs = 0
+      return this.recovered('stale')
+    }
+    // These have their own notice, and their time doesn't count.
+    const telegram = reader.status().filter(source => source.kind === 'telegram')
+    if (this.databaseFailingSince !== null || (telegram.length > 0 && telegram.every(source => source.failingSince !== null))) return
+    // Added up look by look, so that setting the clock changes little.
+    this.withoutFreshMs += Math.min(Math.max(passed, 0), LONGEST_LOOK_MS)
+    if (this.withoutFreshMs >= STALE_AFTER_MS)
+      await this.notice('stale', 'For 4 hours, no post was read within 5 minutes of its own time, so a new report would be missed. '
+        + "Either the sources' pages stand still or the server's clock is off: check both. On Yom Kippur this is normal.")
+  }
+
   // Since when something has been failing. A start ahead of the clock, which was set back, counts from when it was seen.
   private since(key: string, raw: number): number {
     let seen = this.failing.get(key)
@@ -249,52 +323,38 @@ export class Health {
     try {
       this.deps.store.getValue('health:alive')
       this.deps.store.setValue('health:alive', String(now))
-      this.databaseFailingSince = null
       const outage = this.outages.at(-1)
       // Also ends one that is still open, and one that a clock set back has left far ahead.
       if (outage) outage[1] = Math.min(outage[1], now + AFTER_DATABASE_MS)
-      this.recovered('database')
+      this.databaseWorksSince = Math.min(this.databaseWorksSince ?? now, now)
+      if (now - this.databaseWorksSince >= DATABASE_RECOVERED_AFTER_MS) {
+        this.databaseFailingSince = null
+        this.recovered('database')
+      }
     } catch (error) {
       this.trouble('store failing', { error })
+      this.databaseWorksSince = null
       this.databaseFailingSince = Math.min(this.databaseFailingSince ?? now, now)
       const outage = this.outages.at(-1)
       // It may have begun just after the last look.
       if (outage && outage[1] >= now) outage[1] = Infinity
       else this.outages = [...this.outages.slice(-50), [now - MINUTE, Infinity]]
       if (now - this.databaseFailingSince >= DATABASE_AFTER_MS)
-        await this.raise('database', 'The database has not worked for 10 minutes, so alerts can be lost. The disk may be '
-          + 'full: check it on the server, and the log.')
+        await this.raise('database', 'The database has been failing for 10 minutes, all the time or on and off, so alerts can '
+          + 'be lost. The disk may be full: check it on the server, and the log.')
     }
   }
 
   // Resend
 
-  // Null when nothing is sent, so there is nothing to check.
-  private resend(): Resend | null {
-    return this.deps.settings.mailMode === 'resend' ? this.deps.resend : null
-  }
-
   private async checkResend(): Promise<void> {
-    const resend = this.resend()
-    if (!resend) return
-    const last = this.check, now = this.now()
-    if (last) {
-      // A blip is asked about again at once, until it has lasted long enough to count.
-      const counted = last.blipSince === null || last.kind === 'unreachable'
-      const every = !counted ? MINUTE : last.kind ? HOUR : DAY
-      // A check ahead of the clock is from before it was set back.
-      if (last.at <= now + MINUTE && now - last.at < every - SLACK_MS) return
-    }
-    const found = await findProblem(resend, this.deps.settings)
-    const blipSince = found?.blip ? Math.min(last?.blipSince ?? now, now) : null
-    const counts = !found?.blip || now - blipSince! >= BLIP_COUNTS_AFTER_MS
-    const check = this.check = { at: now, kind: counts ? found?.kind ?? null : last?.kind ?? null, blipSince }
-    this.guarded('store failing', () => this.deps.store.setValue('health:resend', JSON.stringify(check)))
-    if (!counts) return
-    if (!found) return this.recovered('resend')
-    this.log('Resend check failed', { problem: found.text })
-    if (this.notices.get('resend')?.kind !== found.kind) this.recovered('resend')
-    await this.raise('resend', found.text, found.kind)
+    const problem = await this.resendCheck?.run()
+    if (problem === undefined) return
+    if (!problem) return this.recovered('resend')
+    const { kind, text } = problem
+    this.log('Resend check failed', { problem: text })
+    if (this.notices.get('resend')?.kind !== kind) this.recovered('resend')
+    await this.raise('resend', text, kind)
   }
 
   // Notices
@@ -313,7 +373,7 @@ export class Health {
     if (this.loaded) return
     this.guarded('store failing', () => {
       const { open, told } = parse(this.deps.store.getValue('health:notices'))
-      const check = parse(this.deps.store.getValue('health:resend'))
+      this.resendCheck?.restore(parse(this.deps.store.getValue('health:resend')))
       for (const [key, notice] of Object.entries(open ?? {}) as [NoticeKey, Notice][]) {
         // What was stored wins, unless this one has been sent since.
         if (Number.isFinite(notice?.since) && !this.recoveredUnread.has(key) && !this.notices.get(key)?.sent)
@@ -321,7 +381,6 @@ export class Health {
       }
       for (const [key, last] of Object.entries(told ?? {}) as [NoticeKey, Told][])
         if (Number.isFinite(last?.at) && !this.told.has(key)) this.told.set(key, last)
-      if (Number.isFinite(check.at)) this.check ??= check as Check
       this.loaded = true
       this.unsaved ||= this.recoveredUnread.size > 0 || this.notices.size > 0
       this.recoveredUnread.clear()
@@ -351,32 +410,32 @@ export class Health {
     }
   }
 
-  private async send(key: NoticeKey, notice: Notice): Promise<void> {
+  // True if it went out now.
+  private async send(key: NoticeKey, notice: Notice): Promise<boolean> {
     // Also when the stored notices can't be read: better twice after a restart than not at all.
-    if (notice.sent || this.sending.has(notice) || this.heldBack(key, notice)) return
+    if (notice.sent || this.sending.has(notice) || this.heldBack(key, notice)) return false
     this.sending.add(notice)
     try {
       const { mailFrom: from, ownerEmail: to } = this.deps.settings
       const email = { subject: subjectOf(key), text: notice.text }
-      const resend = this.resend()
-      if (resend && to) await resend.sendEmail({ from, to, ...email }, `notice/${key}/${notice.since}`)
+      if (this.resend && to) await this.resend.sendEmail({ from, to, ...email }, `notice/${key}/${notice.since}`)
       else this.log('notice', email)
       notice.sent = true
       this.told.set(key, { at: this.now(), kind: notice.kind })
       this.save()
+      return true
     } catch (error) {
       this.trouble(`notice not sent: ${key}`, { error: error instanceof ResendError ? error.message : 'unknown' })
+      return false
     } finally {
       this.sending.delete(notice)
     }
   }
 
   // Something that comes and goes is told about once in a while. A changed Resend problem is something else.
-  private heldBack(key: NoticeKey, { kind }: Notice): boolean {
+  private heldBack(key: NoticeKey, { kind }: Notice, forMs = AGAIN_AFTER_MS): boolean {
     const last = this.told.get(key)
-    // A single source has its own rule: it stays one problem until a day has passed without a failure.
-    return last !== undefined && !NOT_HELD_BACK.has(key) && !key.startsWith('source:') && last.kind === kind
-      && Math.abs(this.now() - last.at) < AGAIN_AFTER_MS
+    return last !== undefined && HELD_BACK.has(key) && last.kind === kind && Math.abs(this.now() - last.at) < forMs
   }
 
   // The monitor
@@ -436,26 +495,10 @@ export class Health {
   }
 }
 
-// What keeps the owner from getting alerts, or null. Made of fixed words and a status, never of an answer's text.
-async function findProblem(resend: Resend, { resendDomainId, ownerEmail }: Settings): Promise<Finding> {
-  try {
-    if (await resend.domainStatus(resendDomainId) !== 'verified') return { kind: 'key or domain',
-      text: "The sending domain is not verified, so alerts may not go out. Check the domain's records in Resend." }
-    const contact = await resend.contact(ownerEmail)
-    if (!contact) return { kind: 'contact missing',
-      text: "Your address is not among the contacts in Resend, so you won't get alerts. Add it again." }
-    if (contact.unsubscribed) return { kind: 'unsubscribed',
-      text: "Your address is unsubscribed in Resend, so you won't get alerts. Subscribe it again there." }
-    return null
-  } catch (error) {
-    const status = error instanceof ResendError ? error.status : null
-    if (status !== null && status !== 429 && status < 500) return { kind: 'key or domain',
-      text: `Resend refused the check (HTTP ${status}). Check the API key and the domain in Resend.` }
-    const answer = status === null ? 'no clear answer' : `HTTP ${status}`
-    return { kind: 'unreachable', blip: true,
-      text: `Resend could not be checked for 10 minutes (${answer}). Look at Resend's status page.` }
-  }
-}
+const lostAlert = (emailId: number): NoticeKey => `send-failed:${emailId}`
+const isLostAlert = (key: NoticeKey) => key.startsWith('send-failed:')
+const named = ({ id, subject, createdAt }: EmailRow) => `"${subject}" (email ${id}, made at ${hhmm(createdAt)})`
+const WHERE_TO_LOOK = 'Look at the API key and the broadcasts in Resend, at MAIL_FROM in the settings, and at the log.'
 
 function advice(engine: EngineName, reason: EngineErrorReason): string {
   switch (reason) {
@@ -471,15 +514,16 @@ function advice(engine: EngineName, reason: EngineErrorReason): string {
 
 function subjectOf(key: NoticeKey): string {
   if (key.startsWith('source:')) return `Alert: source ${key.slice('source:'.length)} is failing`
+  if (isLostAlert(key)) return 'Alert: an email could not be sent'
   const subjects: Record<string, string> = {
     telegram: "Alert: Telegram isn't answering",
+    stale: 'Alert: no fresh posts',
     claude: "Alert: Claude isn't answering",
     gemini: "Alert: Gemini isn't answering",
     'claude-cap': 'Alert: Claude reached its daily cap',
     'gemini-cap': 'Alert: Gemini reached its daily cap',
     'email-cap': 'Alert: the email cap was reached',
     resend: 'Alert: Resend failed its check',
-    'send-failed': 'Alert: an email could not be sent',
     database: 'Alert: the database is not working',
   }
   return subjects[key]!

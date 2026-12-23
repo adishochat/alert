@@ -91,8 +91,7 @@ export async function sendTestAlert({ settings, resend, clock, log, sleep, elaps
   return notSent(unsure ? `${reason}; it may have been sent, so look at the broadcasts in Resend` : reason)
 }
 
-const isRefusal = (error: unknown) =>
-  error instanceof ResendError && error.status !== null && error.status < 500 && error.status !== 429
+const isRefusal = (error: unknown) => error instanceof ResendError && error.refused
 
 async function main(): Promise<void> {
   let log = makeLog([])

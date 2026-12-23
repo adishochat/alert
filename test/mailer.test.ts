@@ -58,6 +58,7 @@ let time: Time
 let store: Store
 let resend: FakeResend
 let told: string[]
+let answers: string[]                                    // with what each email was refused or given up
 let logged: [string, Record<string, unknown> | undefined][]
 let mailers: Mailer[]
 
@@ -104,7 +105,9 @@ type Deps = ConstructorParameters<typeof Mailer>[0]
 function makeMailer(change: Partial<Deps> = {}): Mailer {
   const mailer = new Mailer({
     store, clock: time, resend, settings: SETTINGS, sleep: time.sleep, elapsed: time.elapsed,
-    onSent: e => { told.push(`sent ${e.id}`) }, onFailed: e => { told.push(`failed ${e.id}`) },
+    onSent: e => { told.push(`sent ${e.id}`) },
+    onFailed: (e, answer) => { told.push(`failed ${e.id}`); answers.push(answer) },
+    onRefused: (e, answer) => { told.push(`refused ${e.id}`); answers.push(answer) },
     log: (event, fields) => { logged.push([event, fields]) }, ...change,
   })
   mailers.push(mailer)
@@ -129,6 +132,7 @@ beforeEach(() => {
   store = new Store(':memory:')
   resend = new FakeResend()
   told = []
+  answers = []
   logged = []
   mailers = []
 })
@@ -304,7 +308,7 @@ describe('waiting', () => {
     makeMailer().flush()
     await time.pass(20 * MINUTE)
     expect(resend.whats.slice(-3)).toEqual(['create 1', 'create 1', 'send b21'])
-    expect(told).toEqual(['sent 1'])
+    expect(told).toEqual(['refused 1', 'sent 1'])
   })
 
   test('at the end, a draft is looked at once more but not sent', async () => {
@@ -413,6 +417,109 @@ describe('waiting', () => {
     makeMailer().flush()
     await time.pass(5 * MINUTE)
     expect(resend.whats).toEqual(['status b7', 'status b7', 'status b7'])
+    expect(told).toEqual(['sent 1'])
+  })
+})
+
+describe('refused', () => {
+  test('means two clear refusals in a row, and is said once', async () => {
+    write()
+    resend.create = [refused(401)]
+    makeMailer().flush()
+    await time.pass(2 * SECOND - 1)
+    expect(told).toEqual([])
+    await time.pass(1)
+    expect(told).toEqual(['refused 1'])
+    await time.pass(29 * MINUTE)
+    expect(told).toEqual(['refused 1'])
+    expect(row().state).toBe('new')                       // and it's still tried
+    await time.pass(MINUTE)
+    expect(told).toEqual(['refused 1', 'failed 1'])
+    expect(answers).toEqual(['HTTP 401', 'HTTP 401'])
+  })
+
+  test.each([
+    ['one alone', [refused(401), () => {}]],
+    ['two with a lost answer between them', [refused(401), lost, refused(401), () => {}]],
+    ['two with a 500 between them', [refused(401), refused(500), refused(401), () => {}]],
+    ['429s', [refused(429), refused(429), refused(429), () => {}]],
+  ])('does not mean %s', async (_name, replies) => {
+    write()
+    resend.create = replies
+    makeMailer().flush()
+    await time.pass(5 * MINUTE)
+    expect(told).toEqual(['sent 1'])
+  })
+
+  test('a send that was refused only because it had gone out does not count', async () => {
+    write()
+    resend.send = [refused(409)]
+    resend.status = [() => 'queued']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    expect(resend.whats).toEqual(['create 1', 'send b1', 'status b1'])
+    expect(told).toEqual(['sent 1'])
+  })
+
+  test('the first send after a refused draft does not count as the second', async () => {
+    write()
+    resend.create = [refused(401), () => {}]
+    resend.send = [refused(409)]
+    resend.status = [() => 'queued']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    expect(told).toEqual(['sent 1'])
+  })
+
+  test('a draft that is refused twice', async () => {
+    write()
+    resend.send = [refused(403), refused(403), () => {}]
+    resend.status = [() => 'draft']
+    makeMailer().flush()
+    await time.pass(3 * SECOND)
+    expect(resend.whats).toEqual(['create 1', 'send b1', 'status b1', 'send b1'])
+    expect(told).toEqual(['refused 1'])
+    await time.pass(MINUTE)
+    expect(told).toEqual(['refused 1', 'sent 1'])
+  })
+
+  test('a draft whose status is refused after its send was', async () => {
+    write()
+    resend.send = [refused(401)]
+    resend.status = [refused(401)]
+    makeMailer().flush()
+    await time.pass(3 * SECOND)
+    expect(told).toEqual(['refused 1'])
+  })
+
+  test('each email counts for itself', async () => {
+    write()
+    write()
+    resend.create = [refused(401)]
+    makeMailer().flush()
+    await time.pass(0)
+    expect(told).toEqual([])
+    await time.pass(2 * SECOND)
+    expect(told).toEqual(['refused 1', 'refused 2'])
+  })
+
+  test('a canceled broadcast and an email that was never tried say so', async () => {
+    write()
+    resend.send = [lost]
+    resend.status = [() => 'canceled']
+    makeMailer().flush()
+    await time.pass(MINUTE)
+    write({ createdAt: START - 30 * MINUTE })
+    await makeMailer().flush()
+    expect(told).toEqual(['failed 1', 'failed 2'])
+    expect(answers).toEqual(['the broadcast was canceled', 'none since the start'])
+  })
+
+  test('without onRefused it works the same', async () => {
+    write()
+    resend.create = [refused(401), refused(401), () => {}]
+    makeMailer({ onRefused: undefined }).flush()
+    await time.pass(MINUTE)
     expect(told).toEqual(['sent 1'])
   })
 })
@@ -653,6 +760,15 @@ describe('trouble around it', () => {
     await time.pass(0)
     expect([row(1), row(2), row(3)].map(email => email.state)).toEqual(['sent', 'failed', 'sent'])
     expect(logged.map(([event]) => event)).toEqual(['mail callback failing', 'mail callback failing', 'mail callback failing'])
+  })
+
+  test('nor does an onRefused that throws', async () => {
+    write()
+    resend.create = [refused(401), refused(401), () => {}]
+    makeMailer({ onRefused: () => { throw new Error('made up') } }).flush()
+    await time.pass(MINUTE)
+    expect(told).toEqual(['sent 1'])
+    expect(logged.map(([event]) => event)).toContain('mail callback failing')
   })
 
   test('a callback that takes long holds nothing up', async () => {

@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { HOUR, MINUTE, systemClock } from '../src/clock.ts'
 import { Health, type NoticeKey } from '../src/health.ts'
 import type { Engine, JudgeConfig } from '../src/judge.ts'
+import { Mailer } from '../src/mailer.ts'
 import { Reader, type SourceStatus } from '../src/reader.ts'
 import { ResendError, type Resend } from '../src/resend.ts'
 import { readSettings, type Settings } from '../src/settings.ts'
 import type { Source } from '../src/sources.ts'
-import { Store, type EngineErrorReason, type EngineName } from '../src/store.ts'
+import { Store, type EmailRow, type EngineErrorReason, type EngineName } from '../src/store.ts'
 import { Workers, type EngineStatus } from '../src/workers.ts'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')               // 14:00 in Israel
@@ -27,11 +28,12 @@ class FakeResend {
   down = false
   domain: string | Error = 'verified'
   owner: { id: string; unsubscribed: boolean } | null = { id: 'c1', unsubscribed: false }
+  segment: number | Error = 1
   checks = 0
   asResend(): Resend {
     const unused = () => Promise.reject(new Error('not used'))
     return {
-      createBroadcast: unused, sendBroadcast: unused, broadcastStatus: unused, segmentSize: unused,
+      createBroadcast: unused, sendBroadcast: unused, broadcastStatus: unused,
       sendEmail: async (e, key) => {
         this.tries.push(key)
         if (this.down) throw new ResendError(null, 'could not send the email: no clear answer')
@@ -43,6 +45,10 @@ class FakeResend {
         return this.domain
       },
       contact: async () => this.owner,
+      segmentSize: async () => {
+        if (this.segment instanceof Error) throw this.segment
+        return this.segment
+      },
     }
   }
 }
@@ -50,6 +56,7 @@ class FakeResend {
 let store: Store
 let resend: FakeResend
 let sources: SourceStatus[]
+let lastFreshAt: number | null
 let engines: Record<EngineName, EngineStatus>
 let tests: { engine: EngineName; at: number }[]
 let fails: Record<EngineName, EngineErrorReason | null>      // how a test call of that engine ends
@@ -72,9 +79,11 @@ function call(engine: EngineName, error: EngineErrorReason | null = null, test =
   else status.failingSince ??= at
 }
 
-function make(settings: Settings = SETTINGS): Health {
+const fakeReader = { status: () => sources.map(s => ({ ...s })), get lastFreshAt() { return lastFreshAt } }
+
+function make(settings: Settings = SETTINGS, mail = resend.asResend()): Health {
   return health = new Health({
-    reader: { status: () => sources.map(s => ({ ...s })) },
+    reader: fakeReader,
     workers: {
       status: engine => ({ ...engines[engine] }),
       test: async engine => {
@@ -82,7 +91,7 @@ function make(settings: Settings = SETTINGS): Health {
         call(engine, fails[engine], true)
       },
     },
-    resend: resend.asResend(), store, settings, clock: systemClock,
+    resend: mail, store, settings, clock: systemClock,
     ping: async url => {
       pings.push(url)
       if (pingFails) throw new Error(`could not reach ${url}`)
@@ -91,9 +100,9 @@ function make(settings: Settings = SETTINGS): Health {
   })
 }
 
-// Sources that work keep being read, as the reader would.
+// Sources that work keep being read, as the reader would, and one of them always has a fresh post.
 function read(): void {
-  for (const s of sources) if (s.failingSince === null) s.lastOkAt = Date.now()
+  for (const s of sources) if (s.failingSince === null) lastFreshAt = s.lastOkAt = Date.now()
 }
 
 // One minute() each minute, the first of them now.
@@ -120,6 +129,7 @@ beforeEach(() => {
   store = new Store(':memory:')
   resend = new FakeResend()
   sources = [source('a'), source('b'), source('site', 'rss')]
+  lastFreshAt = null
   engines = { claude: working(), gemini: working() }
   tests = []
   fails = { claude: null, gemini: null }
@@ -158,7 +168,7 @@ describe('answer', () => {
 
   test('a throwing reader or workers make it unhealthy, not an error', () => {
     const broken = new Health({
-      reader: { status: () => { throw new Error('broken') } },
+      reader: { status: () => { throw new Error('broken') }, lastFreshAt: null },
       workers: { status: () => { throw new Error('broken') }, test: async () => {} },
       resend: null, store, settings: LOG_MODE, clock: systemClock, ping: async () => {},
     })
@@ -220,7 +230,7 @@ describe('engine tests', () => {
 
   test('a test that rejects skips nothing else', async () => {
     const broken = new Health({
-      reader: { status: () => sources }, store, settings: SETTINGS, clock: systemClock, resend: resend.asResend(),
+      reader: fakeReader, store, settings: SETTINGS, clock: systemClock, resend: resend.asResend(),
       workers: { status: engine => engines[engine], test: async () => { throw new Error('broken') } },
       ping: async url => { pings.push(url) },
     })
@@ -280,6 +290,236 @@ describe('sources', () => {
   })
 })
 
+describe('fresh posts', () => {
+  const STALE = 'no fresh post for 4 hours', SUBJECT = 'Alert: no fresh posts'
+  // Like run(), but the pages stand still.
+  async function still(minutes: number): Promise<void> {
+    for (let i = 0; i < minutes; i++) {
+      for (const s of sources) if (s.failingSince === null) s.lastOkAt = Date.now()
+      await health.minute()
+      await pass(MINUTE)
+    }
+  }
+  const post = () => { lastFreshAt = Date.now() }
+
+  test('none for 4 hours: unhealthy, one notice, and good again with the first one', async () => {
+    await still(4 * 60)                                      // the last at 3:59
+    expect(resend.mails).toEqual([])
+    expect(health.answer().healthy).toBe(true)
+    await still(1)
+    expect(subjects()).toEqual([SUBJECT])
+    expect(resend.mails[0]!.text).toMatch(/stand still.*clock.*Yom Kippur/s)
+    expect(health.answer()).toMatchObject({ healthy: false, reasons: [STALE] })
+    await still(12 * 60)
+    expect(resend.mails).toHaveLength(1)
+    post()
+    await still(1)
+    expect(health.answer().healthy).toBe(true)
+    await still(4 * 60)
+    expect(resend.mails).toHaveLength(2)
+  })
+
+  test('one every 3 hours and 59 minutes is enough', async () => {
+    for (let i = 0; i < 10; i++) {
+      await still(3 * 60 + 59)
+      post()
+    }
+    expect(resend.mails).toEqual([])
+  })
+
+  test('the 4 hours begin at the start, and what was wrong before it still is', async () => {
+    await still(3 * 60)
+    make()
+    await still(4 * 60)
+    expect(resend.mails).toEqual([])
+    await still(1)
+    expect(resend.mails).toHaveLength(1)
+    make()
+    lastFreshAt = null
+    expect(health.answer().reasons).toEqual([STALE])
+    await still(5 * 60)
+    expect(health.answer().reasons).toEqual([STALE])
+    expect(resend.mails).toHaveLength(1)
+    post()
+    await still(1)
+    expect(health.answer().healthy).toBe(true)
+  })
+
+  test('setting the clock does not bring it early or late', async () => {
+    await still(60)
+    vi.setSystemTime(Date.now() + 5 * HOUR)
+    await still(60)
+    vi.setSystemTime(Date.now() - 9 * HOUR)
+    await still(100)
+    expect(subjects()).not.toContain(SUBJECT)
+    await still(25)
+    expect(subjects()).toContain(SUBJECT)
+  })
+
+  test('not while every Telegram source fails, and that time does not count', async () => {
+    await still(2 * 60)
+    failSource('a', 'b')
+    await still(5 * 60)
+    expect(subjects()).toEqual(["Alert: Telegram isn't answering"])
+    mend('b')
+    await still(2 * 60)
+    expect(subjects()).toEqual(["Alert: Telegram isn't answering", 'Alert: source a is failing'])
+    await still(2)
+    expect(subjects()).toContain(SUBJECT)
+  })
+
+  test('not while the database fails', async () => {
+    const failing = vi.spyOn(store, 'setValue').mockImplementation(() => { throw new Error('disk full') })
+    await still(5 * 60)
+    failing.mockRestore()
+    await still(3 * 60)
+    expect(subjects()).toEqual(['Alert: the database is not working'])
+  })
+})
+
+describe('alerts that do not go out', () => {
+  const NOT_OUT = 'an alert has not gone out', NOT_TOLD = 'a notice to the owner has not gone out'
+  const LOST = 'Alert: an email could not be sent'
+  const alert = (subject = 'four at the border'): EmailRow => {
+    const id = store.insertEmail({ eventId: 1, kind: 'first', subject, html: '', text: '', createdAt: Date.now() })
+    return store.emailsSince(0).find(email => email.id === id)!
+  }
+  const end = ({ id }: EmailRow, state: 'sent' | 'failed') => store.updateEmail(id, { state })
+
+  test('a refused one: unhealthy until it ends, and one notice that says what and where', async () => {
+    const email = alert()
+    await health.alertRefused(email, 'HTTP 403')
+    expect(health.answer()).toMatchObject({ healthy: false, reasons: [NOT_OUT] })
+    expect(subjects()).toEqual([LOST])
+    for (const words of ['"four at the border"', 'email 1', 'made at 14:00', 'HTTP 403', 'until 30 minutes after it was made', 'the log'])
+      expect(resend.mails[0]!.text).toContain(words)
+    await run(20)
+    make()
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    await run(5)
+    await health.alertRefused(email, 'HTTP 403')             // the mailer finds it out again after a restart
+    await run(5)
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    expect(pings).toEqual([])
+    await health.alertFailed(email, 'HTTP 403')
+    end(email, 'failed')
+    await run(1)
+    expect(health.answer().healthy).toBe(true)
+    expect(resend.mails).toHaveLength(1)
+  })
+
+  test('one that goes out after all is good at once, and nobody else is forgotten', async () => {
+    resend.down = true
+    const [one, two] = [alert('one'), alert('two')]
+    await health.alertRefused(one, 'HTTP 403')
+    await health.alertRefused(two, 'HTTP 403')
+    end(two, 'sent')
+    health.alertSent(two)
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    resend.down = false
+    await run(1)
+    expect(resend.mails.map(mail => mail.text)).toEqual([expect.stringContaining('"one"')])
+    end(one, 'sent')
+    health.alertSent(one)
+    expect(health.answer().healthy).toBe(true)
+  })
+
+  test('one that was given up without a refusal', async () => {
+    const email = alert()
+    await health.alertFailed(email, 'no clear answer')
+    end(email, 'failed')
+    expect(subjects()).toEqual([LOST])
+    for (const words of ['given up', '"four at the border" (email 1,', 'no clear answer', 'the log'])
+      expect(resend.mails[0]!.text).toContain(words)
+    expect(resend.mails[0]!.text).not.toContain('tried again')
+    await run(1)
+    expect(health.answer().healthy).toBe(true)
+  })
+
+  test('while its notice can not go out either, it stays unhealthy, also after a restart', async () => {
+    resend.down = true
+    const email = alert()
+    await health.alertFailed(email, 'no clear answer')
+    end(email, 'failed')
+    await run(1)
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    make()
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    await run(4 * 60)
+    expect(health.answer().reasons).toContain(NOT_OUT)
+    expect(pings).toEqual([])
+    resend.down = false
+    await run(2)
+    expect(subjects()).toContain(LOST)
+    expect(health.answer().healthy).toBe(true)
+  })
+
+  test('one that waits: unhealthy from 5 minutes after it was made, also after a restart', async () => {
+    await run(1)
+    const email = alert()
+    await pass(1000)
+    await run(4)
+    expect(health.answer().healthy).toBe(true)
+    await run(1)
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    make()
+    await health.minute()
+    expect(health.answer().reasons).toEqual([NOT_OUT])
+    end(email, 'sent')
+    health.alertSent(email)
+    expect(health.answer().healthy).toBe(true)
+    expect(resend.mails).toEqual([])
+  })
+
+  test('any other notice that can not go out: unhealthy after 5 minutes, also after a restart', async () => {
+    resend.down = true
+    await health.notice('claude-cap', 'x')
+    await run(5)
+    expect(health.answer().reasons).toEqual([NOT_TOLD])      // 5 minutes later
+    make()
+    expect(health.answer().reasons).toEqual([NOT_TOLD])
+    expect(pings).toHaveLength(5)
+    resend.down = false
+    await run(1)
+    expect(health.answer().healthy).toBe(true)
+  })
+
+  test('a notice that is held back counts from when it may go out', async () => {
+    await health.notice('telegram', 'x')
+    health.recovered('telegram')
+    await run(1)
+    await health.notice('telegram', 'y')
+    resend.down = true
+    failSource('a', 'b')
+    await run(3 * 60 + 3)                                    // 3 hours and 3 minutes, and a minute before them
+    expect(resend.mails).toHaveLength(1)
+    expect(health.answer().healthy).toBe(true)
+    await run(1)
+    expect(health.answer().reasons).toEqual([NOT_TOLD])
+  })
+
+  test('the notice that goes out at last brings a new check', async () => {
+    resend.down = true
+    resend.domain = new ResendError(401, 'x')
+    await run(20)
+    expect(resend.checks).toBe(1)
+    resend.down = false
+    resend.domain = 'verified'
+    await run(2)
+    expect(resend.checks).toBe(2)
+    expect(health.answer().healthy).toBe(true)
+  })
+
+  test('in log mode a refusal of long ago changes nothing', async () => {
+    const email = alert()
+    await health.alertRefused(email, 'HTTP 403')
+    end(email, 'sent')
+    make(LOG_MODE)
+    await run(1)
+    expect(health.answer().healthy).toBe(true)
+  })
+})
+
 describe('engine notices', () => {
   test('Claude failing for 10 min, Gemini for 6 h', async () => {
     fails = { claude: 'login', gemini: 'limit' }
@@ -326,7 +566,7 @@ describe('engine notices', () => {
   test('a failure from before the start needs a failed call since', async () => {
     engines.claude = { on: true, capped: false, lastOkAt: null, failingSince: NOW - DAY, reason: 'other' }
     const busy = new Health({                                // a real call is under way, so no test is made
-      reader: { status: () => sources }, store, settings: SETTINGS, clock: systemClock, resend: resend.asResend(),
+      reader: fakeReader, store, settings: SETTINGS, clock: systemClock, resend: resend.asResend(),
       workers: { status: engine => engines[engine], test: async () => {} }, ping: async () => {},
     })
     await busy.minute()
@@ -360,7 +600,7 @@ describe('engine notices', () => {
     workers.start()
     expect(workers.status('claude').failingSince).toBe(NOW - ago)
     health = new Health({
-      reader: { status: () => sources }, workers, resend: resend.asResend(), store, settings: SETTINGS,
+      reader: fakeReader, workers, resend: resend.asResend(), store, settings: SETTINGS,
       clock: systemClock, ping: async () => {},
     })
     await health.minute()
@@ -378,24 +618,24 @@ describe('engine notices', () => {
 
 describe('notice', () => {
   test('is one individual email to the owner until recovered', async () => {
-    await health.notice('send-failed', 'An email was not sent. Look at the log.')
-    await health.notice('send-failed', 'Another text.')
+    await health.notice('email-cap', 'The cap was reached. Look at the report.')
+    await health.notice('email-cap', 'Another text.')
     expect(resend.mails).toEqual([{
-      from: SETTINGS.mailFrom, to: SETTINGS.ownerEmail, subject: 'Alert: an email could not be sent',
-      text: 'An email was not sent. Look at the log.', key: `notice/send-failed/${NOW}`,
+      from: SETTINGS.mailFrom, to: SETTINGS.ownerEmail, subject: 'Alert: the email cap was reached',
+      text: 'The cap was reached. Look at the report.', key: `notice/email-cap/${NOW}`,
     }])
-    health.recovered('send-failed')
+    health.recovered('email-cap')
     await pass(1000)
-    await health.notice('send-failed', 'Again.')
-    expect(resend.mails.map(m => m.key)).toEqual([`notice/send-failed/${NOW}`, `notice/send-failed/${NOW + 1000}`])
+    await health.notice('email-cap', 'Again.')
+    expect(resend.mails.map(m => m.key)).toEqual([`notice/email-cap/${NOW}`, `notice/email-cap/${NOW + 1000}`])
   })
 
   test("a notice that can't be sent is tried again the next minute", async () => {
     resend.down = true
-    await health.notice('send-failed', 'text')
+    await health.notice('email-cap', 'text')
     make()                                                   // also after a restart
     await run(3)
-    expect(resend.tries).toEqual(Array(4).fill(`notice/send-failed/${NOW}`))
+    expect(resend.tries).toEqual(Array(4).fill(`notice/email-cap/${NOW}`))
     resend.down = false
     await run(3)
     expect(resend.mails.map(m => m.text)).toEqual(['text'])
@@ -413,26 +653,26 @@ describe('notice', () => {
 
   test('recovered before it was sent drops it', async () => {
     resend.down = true
-    await health.notice('send-failed', 'text')
-    health.recovered('send-failed')
+    await health.notice('email-cap', 'text')
+    health.recovered('email-cap')
     resend.down = false
     await run(2)
     expect(resend.mails).toEqual([])
   })
 
   test('two calls while the first is being sent make one email', async () => {
-    await Promise.all([health.notice('send-failed', 'x'), health.notice('send-failed', 'x'), health.minute()])
+    await Promise.all([health.notice('email-cap', 'x'), health.notice('email-cap', 'x'), health.minute()])
     expect(resend.tries).toHaveLength(1)
   })
 
   test.each([['log mode', LOG_MODE], ['no owner address', { ...SETTINGS, ownerEmail: '' }]])(
     'in %s it is printed and counts as sent', async (_, settings) => {
       make(settings)
-      await health.notice('send-failed', 'text')
+      await health.notice('email-cap', 'text')
       await run(2)
       expect(resend.tries).toEqual([])
       expect(logged.filter(([event]) => event === 'notice')).toEqual(
-        [['notice', { subject: 'Alert: an email could not be sent', text: 'text' }]])
+        [['notice', { subject: 'Alert: the email cap was reached', text: 'text' }]])
     })
 
   test.each(['claude-cap', 'gemini-cap'] as const)('%s recovers at midnight in Israel', async key => {
@@ -457,13 +697,13 @@ describe('notice', () => {
 
   test('a store that throws stops neither the service nor makes a notice repeat', async () => {
     const write = vi.spyOn(store, 'setValue').mockImplementation(() => { throw new Error('disk full') })
-    await health.notice('send-failed', 'text')
+    await health.notice('email-cap', 'text')
     await run(3)
     expect(resend.mails).toHaveLength(1)
     write.mockRestore()
     await run(1)
     make()
-    await health.notice('send-failed', 'text')
+    await health.notice('email-cap', 'text')
     expect(resend.mails).toHaveLength(1)
   })
 
@@ -481,24 +721,40 @@ describe('notice', () => {
     for (const method of ['getValue', 'setValue', 'callsSince'] as const)
       vi.spyOn(store, method).mockImplementation(() => { throw new Error('broken') })
     await expect(health.minute()).resolves.toBeUndefined()
-    await expect(health.notice('send-failed', 'x')).resolves.toBeUndefined()
-    expect(() => health.recovered('send-failed')).not.toThrow()
+    await expect(health.notice('email-cap', 'x')).resolves.toBeUndefined()
+    expect(() => health.recovered('email-cap')).not.toThrow()
     expect(resend.mails).toHaveLength(1)                     // from memory
     expect(pings).toEqual([])
   })
 })
 
 describe('the Resend check', () => {
-  test('runs in the first minute and then once a day, also across a restart', async () => {
+  test('runs in the first minute of every start, and then once a day', async () => {
     expect(health.answer().healthy).toBe(true)               // none yet
     await run(5)
     expect(resend.checks).toBe(1)
     make()
-    await run(1)
-    expect(resend.checks).toBe(1)
-    vi.setSystemTime(NOW + DAY)
-    await run(1)
+    await run(5)
     expect(resend.checks).toBe(2)
+    vi.setSystemTime(NOW + DAY + 5 * MINUTE)
+    await run(1)
+    expect(resend.checks).toBe(3)
+  })
+
+  test('a blip in the check at the start keeps the stored result, good or bad', async () => {
+    await run(1)
+    resend.domain = new ResendError(503, 'x')
+    make()
+    await run(9)
+    expect(health.answer().healthy).toBe(true)
+    expect(resend.mails).toEqual([])
+    resend.domain = new ResendError(401, 'x')
+    await run(1)
+    resend.domain = new ResendError(503, 'x')
+    make()
+    await run(5)
+    expect(health.answer().reasons).toEqual(['the mail service refused the last check'])
+    expect(resend.mails).toHaveLength(1)
   })
 
   test.each([
@@ -506,6 +762,8 @@ describe('the Resend check', () => {
     ['a missing contact', () => { resend.owner = null }, "you won't get alerts"],
     ['an unsubscribed owner', () => { resend.owner = { id: 'c1', unsubscribed: true } }, "you won't get alerts"],
     ['a refused key', () => { resend.domain = new ResendError(401, 'no') }, 'HTTP 401'],
+    ['an empty segment', () => { resend.segment = 0 }, 'segment that gets the alerts has no contacts'],
+    ['a segment that does not exist', () => { resend.segment = new ResendError(404, 'no') }, 'the domain and the segment'],
   ])('%s: unhealthy, a notice, and a new check every hour', async (_, spoil, words) => {
     spoil()
     await run(1)
@@ -515,11 +773,12 @@ describe('the Resend check', () => {
     expect(pings).toEqual([])
     make()
     expect(health.answer().healthy).toBe(false)
-    await run(58)
-    expect(resend.checks).toBe(1)
-    await run(2)
+    await run(60)
     expect(resend.checks).toBe(2)
+    await run(1)
+    expect(resend.checks).toBe(3)
     expect(resend.mails).toHaveLength(1)
+    resend.segment = 1
     resend.domain = 'verified'
     resend.owner = { id: 'c1', unsubscribed: false }
     await run(60)
@@ -616,6 +875,10 @@ describe('blips and changes of the Resend check', () => {
     resend.owner = null
     await run(60)
     expect(resend.mails).toHaveLength(3)
+    resend.owner = { id: 'c1', unsubscribed: false }
+    resend.segment = 0
+    await run(60)
+    expect(resend.mails).toHaveLength(4)
   })
 })
 
@@ -633,8 +896,8 @@ describe('flapping', () => {
     expect(resend.mails).toHaveLength(2)
   })
 
-  test('send-failed and the caps are not held back', async () => {
-    for (const key of ['send-failed', 'claude-cap', 'gemini-cap', 'email-cap'] as const) {
+  test('lost alerts and the caps are not held back', async () => {
+    for (const key of ['send-failed:1', 'claude-cap', 'gemini-cap', 'email-cap'] as const) {
       await health.notice(key, 'x')
       health.recovered(key)
       await health.notice(key, 'x')
@@ -771,7 +1034,7 @@ describe('the database', () => {
   const NOT_WORKING = 'the database is not working'
 
   test.each([['reads', 'getValue'], ['only writes', 'setValue']] as const)(
-    '%s fail: unhealthy, one notice after 10 minutes, and healthy when it works again', async (_, method) => {
+    '%s fail: unhealthy, one notice after 10 minutes, and healthy once it has worked for 10', async (_, method) => {
       await run(1)
       const failing = vi.spyOn(store, method).mockImplementation(broken)
       await run(10)
@@ -780,16 +1043,48 @@ describe('the database', () => {
       await run(20)
       expect(subjects()).toEqual(['Alert: the database is not working'])
       failing.mockRestore()
+      await run(10)
+      expect(health.answer().reasons).toEqual([NOT_WORKING])
       await run(1)
       expect(health.answer().healthy).toBe(true)
     })
 
+  // Fails at one look and works at the next few, over and over.
+  async function flicker(minutes: number, every: number): Promise<void> {
+    for (let i = 0; i < minutes; i++) {
+      const failing = i % every ? undefined : vi.spyOn(store, 'setValue').mockImplementation(broken)
+      await run(1)
+      failing?.mockRestore()
+    }
+  }
+
+  test('one that fails on and off gets its notice, and only one', async () => {
+    await flicker(10, 5)
+    expect(resend.mails).toEqual([])
+    expect(health.answer().healthy).toBe(true)
+    await flicker(3 * 24 * 60, 5)
+    expect(subjects()).toEqual(['Alert: the database is not working'])
+    expect(health.answer().reasons).toEqual([NOT_WORKING])   // though it worked at the last look
+    make()
+    expect(health.answer().reasons).toEqual([NOT_WORKING])
+    await run(11)
+    expect(health.answer().healthy).toBe(true)
+    expect(resend.mails).toHaveLength(1)
+  })
+
+  test('short failures more than 10 minutes apart are none of it', async () => {
+    await flicker(24 * 60, 12)
+    expect(resend.mails).toEqual([])
+    expect(health.answer().healthy).toBe(true)
+    expect(pings).toHaveLength(24 * 60 * 11 / 12)
+  })
+
   test('other notices go out from memory when it cannot be read', async () => {
     vi.spyOn(store, 'getValue').mockImplementation(broken)
     make()
-    await health.notice('send-failed', 'x')
+    await health.notice('email-cap', 'x')
     await run(11)
-    expect(subjects()).toEqual(['Alert: an email could not be sent', 'Alert: the database is not working'])
+    expect(subjects()).toEqual(['Alert: the email cap was reached', 'Alert: the database is not working'])
   })
 
   test('a notice sent from memory is not sent again once it can be read', async () => {
@@ -830,7 +1125,7 @@ describe('the monitor', () => {
 
   test('a ping that never ends does not stop the minutes', async () => {
     const hanging = new Health({
-      reader: { status: () => sources }, store, settings: LOG_MODE, clock: systemClock, resend: null,
+      reader: fakeReader, store, settings: LOG_MODE, clock: systemClock, resend: null,
       workers: { status: engine => engines[engine], test: async () => {} },
       ping: url => (pings.push(url), new Promise<void>(() => {})),
     })
@@ -847,6 +1142,43 @@ describe('the monitor', () => {
     expect(pings).toHaveLength(2)
   })
 })
+
+// With the real mailer, an alert a day, up to 126 minutes between fresh posts, and a restart every other day.
+test('a whole week in which all is well: no notice, and never unhealthy', async () => {
+  const sent: string[] = []
+  const mail: Resend = {
+    ...resend.asResend(), createBroadcast: async ({ subject }) => subject, sendBroadcast: async id => { sent.push(id) },
+  }
+  let mailer: Mailer | undefined
+  const startAll = () => {
+    make(SETTINGS, mail)
+    mailer = new Mailer({
+      store, clock: systemClock, settings: SETTINGS, resend: mail, onRefused: (e, answer) => health.alertRefused(e, answer),
+      onFailed: (e, answer) => health.alertFailed(e, answer), onSent: e => health.alertSent(e),
+    })
+  }
+  startAll()
+  let unhealthy = 0
+  for (let minute = 0; minute < 7 * 24 * 60; minute++) {
+    for (const s of sources) s.lastOkAt = Date.now()
+    if (minute % 126 === 0) lastFreshAt = Date.now()
+    if (minute % (24 * 60) === 700)
+      store.insertEmail({ eventId: 1, kind: 'first', subject: `alert ${sent.length + 1}`, html: '', text: '', createdAt: Date.now() })
+    void mailer!.flush()
+    await health.minute()
+    if (!health.answer().healthy) unhealthy++
+    await pass(MINUTE)
+    if (!health.answer().healthy) unhealthy++
+    if (minute % (48 * 60) === 1000) {
+      await mailer!.stop()
+      startAll()
+    }
+  }
+  expect(sent).toEqual(['alert 1', 'alert 2', 'alert 3', 'alert 4', 'alert 5', 'alert 6', 'alert 7'])
+  expect(resend.mails).toEqual([])
+  expect(unhealthy).toBe(0)
+  expect(pings).toHaveLength(7 * 24 * 60)
+}, 30_000)
 
 test('no answer, notice or log line contains a secret or an address', async () => {
   resend.domain = new Error(`failed for ${SETTINGS.resendApiKey} ${SETTINGS.ownerEmail}`)

@@ -49,9 +49,16 @@ curl -i localhost:4400/ready     # 200 once it has started
 curl -i localhost:4400/health    # 200 while all is well, else 503
 ```
 
-`/health` answers 503 when no source was read for 3 minutes, no engine is answering, the last mail check failed or the
-database doesn't work. It says which in a few fixed words. An engine that is on gets a small test question at the start and once
-an hour when there is nothing else to ask it. The test counts toward that engine's daily cap.
+`/health` answers 503, and says why in a few fixed words, when:
+
+- no source was read for 3 minutes, or for 4 hours no post was read within 5 minutes of its own time;
+- no engine is answering;
+- the last mail check failed;
+- the mail service refuses an alert, or an alert or a notice to you has waited 5 minutes to go out;
+- the database doesn't work.
+
+An engine that is on gets a small test question at the start and once an hour when there is nothing else to ask it. The test
+counts toward that engine's daily cap. The mail check runs at the start, once a day, and after a refused alert.
 
 `Ctrl-C` or `SIGTERM` stops it. What it has read is kept in the database, so a restart goes on where it stopped.
 Run one copy at a time for each database.

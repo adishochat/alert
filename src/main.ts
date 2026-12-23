@@ -83,9 +83,9 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
   const reader = new Reader({ store, sources, clock, fetchText: parts.fetchText, log, onNew: () => workers.kick() })
   const mailer = new Mailer({
     store, clock, resend, settings, log,
-    onFailed: email => guarded('notices failing', () => health.notice('send-failed',
-      `An alert may not have been sent: "${email.subject}" (email ${email.id}). Look at the broadcasts in Resend and at the log.`)),
-    onSent: () => guarded('notices failing', () => health.recovered('send-failed')),
+    onRefused: (email, answer) => guarded('notices failing', () => health.alertRefused(email, answer)),
+    onFailed: (email, answer) => guarded('notices failing', () => health.alertFailed(email, answer)),
+    onSent: email => guarded('notices failing', () => health.alertSent(email)),
   })
   const health = new Health({
     reader, workers, store, settings, clock,

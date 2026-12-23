@@ -1,5 +1,5 @@
 // Reads the sources and stores their new posts, queueing the ones worth judging.
-import { HOUR, type Clock } from './clock.ts'
+import { HOUR, MINUTE, type Clock } from './clock.ts'
 import { cutText } from './html.ts'
 import { parseRss } from './rss.ts'
 import type { Source } from './sources.ts'
@@ -34,6 +34,7 @@ export const fetchText: FetchText = makeFetchText()
 
 const MAX_PAGES = 15
 const LONGEST_WAIT = 120_000
+const FRESH_MS = 5 * MINUTE
 
 export interface SourceStatus { id: string; kind: Source['kind']; lastOkAt: number | null; failingSince: number | null }
 
@@ -46,6 +47,8 @@ interface State { lastOkAt: number | null; failingSince: number | null; failures
 interface Fetched { posts: Post[]; failed?: { error: unknown } }   // failed: a catch-up that is kept although incomplete
 
 export class Reader {
+  // When a new post was last read within 5 minutes of its own time. Null if there was none since the start.
+  lastFreshAt: number | null = null
   private deps: Deps
   private states = new Map<string, State>()
   private timers = new Map<string, NodeJS.Timeout>()
@@ -163,9 +166,11 @@ export class Reader {
       const text = cutText(post.text, source.cut)
       if (!text) return []
       const at = Math.min(post.at, now)
-      return [{ post: { ...post, text, at }, queue: now - at <= HOUR && worthJudging(text) }]
+      return [{ post: { ...post, text, at }, queue: now - at <= HOUR && worthJudging(text), isFresh: Math.abs(now - post.at) <= FRESH_MS }]
     }).sort((a, b) => a.post.at - b.post.at)
     const added = new Set(this.deps.store.addPosts(rows, now))
+    // Only when it's new: with a clock that is behind, the time of an old one would come round.
+    if (rows.some(row => row.isFresh && added.has(row.post))) this.lastFreshAt = now
     return rows.some(row => row.queue && added.has(row.post))
   }
 

@@ -432,3 +432,52 @@ describe('fetchText', () => {
     await expect(makeFetchText(100)(url)).rejects.toThrow(/timeout/i)
   })
 })
+
+describe('the last fresh post', () => {
+  const at = (id: number, minutes: number) => page({ id, age: minutes })
+
+  test.each([[5, true], [-5, true], [5.1, false], [-5.1, false], [35, false], [-35, false]])(
+    'one that is %s minutes old: %s', async (age, isFresh) => {
+      answers.set(A, at(1, age))
+      const r = reader()
+      expect(r.lastFreshAt).toBeNull()
+      await r.readOnce(channel())
+      expect(r.lastFreshAt).toBe(isFresh ? NOW : null)
+    })
+
+  test('counts when it is read for the first time, not when its time comes', async () => {
+    answers.set(A, at(1, -35))                               // the server's clock is behind
+    const r = reader()
+    await r.readOnce(channel())
+    vi.setSystemTime(NOW + 35 * MINUTE)
+    await r.readOnce(channel())
+    expect(r.lastFreshAt).toBeNull()
+  })
+
+  test('is in the past while a page stands still', async () => {
+    answers.set(A, at(1, 0))
+    const r = reader()
+    await r.readOnce(channel())
+    vi.setSystemTime(NOW + MINUTE)
+    await r.readOnce(channel())
+    expect(r.lastFreshAt).toBe(NOW)
+    answers.set(A, page({ id: 1, age: 0 }, { id: 2, age: -1 }))
+    await r.readOnce(channel())
+    expect(r.lastFreshAt).toBe(NOW + MINUTE)
+  })
+
+  test('a post that can not be saved is none', async () => {
+    answers.set(A, at(1, 0))
+    vi.spyOn(store, 'addPosts').mockImplementation(() => { throw new Error('disk full') })
+    const r = reader()
+    await r.readOnce(channel())
+    expect(r.lastFreshAt).toBeNull()
+  })
+
+  test('a feed has them too', async () => {
+    answers.set(feed.url, rss({ id: '1', age: 2 }))
+    const r = reader([feed])
+    await r.readOnce(feed)
+    expect(r.lastFreshAt).toBe(NOW)
+  })
+})
