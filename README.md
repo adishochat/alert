@@ -116,8 +116,9 @@ With `PUBLIC_URL` set, the service also serves a page, in Hebrew, where people j
 Whoever signs up gets an email with a link, and is added only after pressing a button on the page it opens. Each alert has Resend's
 unsubscribe link.
 
-- Set `CLIENT_IP_HEADER` only if a proxy you control always sets that header itself. Otherwise anyone can write any address in it,
-  and the limit of 5 sign-ups an hour from one address does nothing. Behind a proxy without it, all visitors share that limit.
+- `CLIENT_IP_HEADER` is only passed on to Turnstile. Set it only if a proxy you control always sets that header itself, as anyone can
+  write any address in it.
+- There is no limit on sign-ups from one IP address, so many people can join from one office or phone network.
 - Until it's confirmed, an address is kept in the database for up to 48 hours. After that it's only in Resend. Addresses are never logged.
 - Sign-up closes for the day after 80 confirmation emails, and altogether at 990 contacts: over 1,000, Resend's free plan refuses
   every alert, to everyone. All contacts in the Resend account count, also those of your other projects.

@@ -9,7 +9,6 @@ import { buildService } from '../src/main.ts'
 import { readSettings } from '../src/settings.ts'
 import { MAX_CONTACTS } from '../src/subscribers.ts'
 import { COPY } from '../src/web/copy.ts'
-import { networkOf } from '../src/web/routes.ts'
 
 const CONFIG = readJudgeConfig(fileURLToPath(new URL('../config/judge.json', import.meta.url)))
 const FORM = 'id="join"'
@@ -93,7 +92,7 @@ test('an address on the list gets the same answer and email as one that is not',
   expect(mails).toHaveLength(2)
 })
 
-test('a bad address comes back in the form, and is neither checked nor counted', async () => {
+test('a bad address comes back in the form, and goes no further', async () => {
   await start()
   for (let i = 0; i < 7; i++) {
     const answer = await join('nope"<')
@@ -105,13 +104,10 @@ test('a bad address comes back in the form, and is neither checked nor counted',
   expect((await join('a@example.com')).status).toBe(200)
 })
 
-test('the sixth sign-up from one IP within an hour is turned away', async () => {
+test('many people behind one IP can sign up', async () => {
   await start({ CLIENT_IP_HEADER: 'X-Visitor' })
-  for (let i = 0; i < 5; i++) expect((await join(`p${i}@example.com`, { 'x-visitor': '192.0.2.1' })).status).toBe(200)
-  const sixth = await join('p6@example.com', { 'x-visitor': '192.0.2.1' })
-  expect([sixth.status, sixth.body.includes(COPY.cards.tryAgain.heading)]).toEqual([429, true])
-  expect(mails).toHaveLength(5)
-  expect((await join('p7@example.com', { 'x-visitor': '192.0.2.2' })).status).toBe(200)
+  for (let i = 0; i < 20; i++) expect((await join(`p${i}@example.com`, { 'x-visitor': '192.0.2.1' })).status).toBe(200)
+  expect(mails).toHaveLength(20)
 })
 
 test('the IP comes from the named header only, and from the connection when that holds none', async () => {
@@ -124,11 +120,6 @@ test('the IP comes from the named header only, and from the connection when that
   await join('c@example.com', { 'x-visitor': '192.0.2.7' })
   expect(checked.at(-1)![1]).toBe('127.0.0.1')
 })
-
-test.each([
-  ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2'], ['2001:DB8:1:2::9', '2001:db8:1:2'], ['2001:db8::1', '2001:db8:0:0'], ['::1', '0:0:0:0'],
-  ['fe80::1%eth0', 'fe80:0:0:0'], ['::ffff:192.0.2.1', '192.0.2.1'], ['192.0.2.1', '192.0.2.1'], ['64:ff9b::192.0.2.1', '64:ff9b:0:0'],
-])('IPv6 addresses count by their first 64 bits: %s', (ip, network) => { expect(networkOf(ip)).toBe(network) })
 
 test('a failed person check keeps the typed address and sends nothing', async () => {
   await start()
