@@ -99,6 +99,7 @@ Settings go in `.env`, or in the environment. Never commit `.env`.
 | `RESEND_PUBLIC_SEGMENT_ID` | the id of the segment that people join | |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | the keys of a [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) widget (free) | |
 | `SIGNUP_OPEN` | `1` opens sign-up; `0` shows the page with sign-up closed | `0` |
+| `ACCESSIBILITY_EMAIL` | where people can report a problem with accessibility; everyone sees it on the page. Empty shows only GitHub's issues | |
 
 `resend` mode doesn't start without `MAIL_FROM`, `OWNER_EMAIL` and the three `RESEND_` settings.
 
@@ -124,6 +125,10 @@ unsubscribe link.
   every alert, to everyone. All contacts in the Resend account count, also those of your other projects.
 - Once a day those who unsubscribed are deleted from the segment's contacts, to free their places.
 - Sign-up stays closed while `RESEND_SEGMENT_ID`, the segment that gets the alerts, isn't the one people join.
+
+The page links to an accessibility statement, `/accessibility`, which Israeli law asks of many sites. Its text is in `src/web/copy.ts`.
+It describes this page as it is here, so read it before you publish, and keep it true when you change the page. It's a draft that
+no accessibility expert has checked. Set `ACCESSIBILITY_EMAIL` to an address that someone reads: not everyone has a GitHub account.
 
 To try it on your own computer, use `log` mode, `PUBLIC_URL=http://localhost:4400`, `SIGNUP_OPEN=1` and Turnstile's
 [test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/). The link is printed instead of sent.
