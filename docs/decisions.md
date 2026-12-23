@@ -66,7 +66,7 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | The line that counts the seconds has a button that stops it; a change of state still shows | WCAG 2.2.2 asks for a way to stop what changes by itself, and someone who stopped it must still learn that the system is down | one more thing on the page |
 | A check that asks the person for something has no time limit; without such a question the form goes after 10 seconds | 10 seconds are too few with a keyboard or a screen reader | none known |
 | Without `ACCESSIBILITY_EMAIL` the service starts, and the statement shows only GitHub | a missing address on a page must not stop the alerts | people without a GitHub account can't report |
-| The statement says that no screen reader was tried yet | it was so on 23 Dec 2026 | change it, and its date, once one was |
+| The statement says that the page was tried with a screen reader | the owner did so on 23 Dec 2026 | change it, and its date, when the page changes much |
 
 ## The replay
 
