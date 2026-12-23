@@ -1,8 +1,8 @@
-// The page's addresses, its limits, and the headers that keep it safe.
+// The page's addresses, and the headers that keep it safe.
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
-import { HOUR, type Clock } from '../clock.ts'
+import type { Clock } from '../clock.ts'
 import type { HealthAnswer } from '../health.ts'
 import type { Route } from '../server.ts'
 import type { Settings } from '../settings.ts'
@@ -11,8 +11,6 @@ import { COPY } from './copy.ts'
 import { renderPage, type PageState, type Version } from './page.ts'
 import type { CheckPerson } from './turnstile.ts'
 
-export const SIGNUPS_PER_IP = 5                            // in an hour
-const MOST_IPS = 10_000
 const BODY_LIMIT = 4096
 const STATUS: Record<Version, number> = { form: 200, sent: 200, confirm: 200, ok: 200, full: 200, busy: 200, badLink: 404, tryAgain: 503 }
 
@@ -22,8 +20,6 @@ interface Deps {
 }
 
 export function webRoutes({ settings, signup, isFull, health, checkPerson, clock }: Deps): Route[] {
-  const limited = limiter(clock)
-
   function show(res: ServerResponse, version: Version, more: Pick<PageState, 'error' | 'email' | 'token'> = {}, status = STATUS[version]): void {
     const nonce = randomBytes(16).toString('base64')
     const { healthy, lastReadAt } = health()
@@ -60,9 +56,7 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
         const typed = body.get('email') ?? ''
         const email = cleanEmail(typed)
         if (!email) return show(res, 'form', { error: COPY.errors.address, email: typed }, 400)
-        const ip = ipOf(req, settings.clientIpHeader)
-        if (limited(ip)) return show(res, 'tryAgain', {}, 429)
-        if (!await checkPerson(body.get('cf-turnstile-response') ?? '', ip))
+        if (!await checkPerson(body.get('cf-turnstile-response') ?? '', ipOf(req, settings.clientIpHeader)))
           return show(res, 'form', { error: COPY.errors.person, email: typed }, 403)
         show(res, await signup.request(email))
       },
@@ -124,35 +118,4 @@ function ipOf(req: IncomingMessage, header: string): string {
   const named = header ? req.headers[header] : undefined
   const value = typeof named === 'string' ? named.trim() : ''
   return isIP(value) ? value : req.socket.remoteAddress ?? ''
-}
-
-// One home or phone has a whole IPv6 network of 64 bits to itself.
-export function networkOf(ip: string): string {
-  if (isIP(ip) !== 6) return ip
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)
-  if (mapped) return mapped[1]!
-  const [head = '', tail] = ip.split('%')[0]!.split('::')
-  const groups = head ? head.split(':') : []
-  if (tail !== undefined) {
-    // An IPv4 address at the end takes the place of two groups.
-    const after = tail ? tail.split(':').flatMap(group => group.includes('.') ? ['0', '0'] : [group]) : []
-    while (groups.length + after.length < 8) groups.push('0')
-    groups.push(...after)
-  }
-  return groups.slice(0, 4).map(group => parseInt(group, 16).toString(16)).join(':')
-}
-
-// Kept in memory only.
-function limiter(clock: Clock): (ip: string) => boolean {
-  const seen = new Map<string, number[]>()
-  return ip => {
-    const now = clock.now(), key = networkOf(ip)
-    const recent = (seen.get(key) ?? []).filter(at => Math.abs(now - at) < HOUR)
-    if (recent.length >= SIGNUPS_PER_IP) return true
-    // Put in anew, so that the first ones are those not seen for longest.
-    seen.delete(key)
-    seen.set(key, [...recent, now])
-    if (seen.size > MOST_IPS) seen.delete(seen.keys().next().value!)
-    return false
-  }
 }

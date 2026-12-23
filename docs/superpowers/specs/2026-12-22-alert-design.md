@@ -138,7 +138,7 @@ From top to bottom **[call]**:
   so nobody can sign up someone else, and a mail scanner that opens links doesn't sign anyone up. Unconfirmed addresses are deleted
   after 48 hours. **[call]**
 - The page gives the same answer whether or not an address is already subscribed.
-- Bot protection: Cloudflare Turnstile and a limit per IP address. **[call]**
+- Bot protection: Cloudflare Turnstile. No limit per IP address, by the owner's choice.
 - Every alert has a one-click unsubscribe link. Someone who unsubscribed can sign up again.
 - The page shows whether the system is watching right now. Subscribers aren't emailed about outages. **[call]**
 - Sign-up closes at 1,000 subscribers, the free plan's limit, and the owner gets a notice. **[call]**
