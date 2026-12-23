@@ -1,11 +1,12 @@
-// The web server: a few routes, and nothing about a request is read but its method and path.
+// The web server: a few routes. A request's body is read only by a route that wants one.
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 
 export interface Route { method: 'GET' | 'POST'; path: string; handle(req: IncomingMessage, res: ServerResponse): Promise<void> }
 
 const REQUEST_LIMIT_MS = 10_000
 
-export function makeServer(routes: Route[]): http.Server {
+// `first` sees every request, and returns true if it has answered.
+export function makeServer(routes: Route[], first?: (req: IncomingMessage, res: ServerResponse) => boolean): http.Server {
   const options = {
     requestTimeout: REQUEST_LIMIT_MS, headersTimeout: REQUEST_LIMIT_MS, connectionsCheckingInterval: 1000,
   }
@@ -13,9 +14,9 @@ export function makeServer(routes: Route[]): http.Server {
     // Node's limits end once a request has arrived; this one covers the answer too.
     const tooLong = setTimeout(() => res.destroy(), REQUEST_LIMIT_MS)
     res.on('close', () => clearTimeout(tooLong))
-    // A body is never read, so the connection that carries one isn't used again.
+    // A body may be left unread, so the connection that carries one isn't used again.
     if (req.headers['content-length'] || req.headers['transfer-encoding']) res.shouldKeepAlive = false
-    void answer(routes, req, res)
+    if (!first?.(req, res)) void answer(routes, req, res)
   })
 }
 

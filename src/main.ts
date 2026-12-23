@@ -12,11 +12,15 @@ import { readJudgeConfig, type Engine, type JudgeConfig } from './judge.ts'
 import { makeLog } from './log.ts'
 import { Mailer } from './mailer.ts'
 import { fetchText, Reader, type FetchText } from './reader.ts'
-import { makeResend, type Resend } from './resend.ts'
+import { makeResend, type ContactList, type Resend } from './resend.ts'
 import { makeServer } from './server.ts'
 import { readSettings, secretsOf, type Settings } from './settings.ts'
+import { Signup } from './signup.ts'
 import { nameOf, readSources, type Source } from './sources.ts'
 import { Store, type EngineName } from './store.ts'
+import { Subscribers } from './subscribers.ts'
+import { makeRedirect, webRoutes } from './web/routes.ts'
+import { makeTurnstile, type CheckPerson } from './web/turnstile.ts'
 import { Workers } from './workers.ts'
 
 const DAY = 24 * HOUR
@@ -32,6 +36,8 @@ type Log = (event: string, fields?: Record<string, unknown>) => void
 interface Parts {
   settings: Settings; judge: JudgeConfig; sources: Source[]; clock: Clock; fetchText: FetchText
   engines: Engine[]; resend: Resend | null
+  list?: ContactList | null                                // null or left out: joining is only acted out
+  checkPerson?: CheckPerson
   log?: Log
   ping?: (url: string) => Promise<void>
 }
@@ -94,7 +100,29 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
     log: (event, fields) => { if (!closed) log(event, fields) },
   })
 
+  const running = resend && whileRunning(resend, stopping.signal)
+  const subscribers = running && parts.list ? new Subscribers({
+    resend: { ...parts.list, contact: running.contact }, segmentId: settings.publicSegmentId, ownerEmail: settings.ownerEmail, clock,
+  }) : { isFull: async () => false, add: async () => {}, tidy: async () => 0 }
+  const signup = new Signup({
+    store, clock, settings, subscribers,
+    // Without Resend the link goes to the log, to try the page on one's own computer.
+    resend: running ?? { sendEmail: async ({ subject, text }) => log('confirmation', { subject, text }) },
+    notifyOwner: key => guarded('notices failing', () => health.notice(key, key === 'list-full'
+      ? 'The Resend account has almost 1,000 contacts, the most its free plan allows, so nobody new can sign up. Those who '
+        + 'are on the list go on getting alerts.'
+      : 'Today 80 people were sent a link to confirm their address, the most in one day, so sign-up is closed until midnight UTC.')),
+    log: (event, fields) => { if (!closed) log(event, fields) },
+  })
+  const page = settings.publicUrl ? webRoutes({
+    settings, signup, isFull: () => subscribers.isFull(), health: () => health.answer(),
+    checkPerson: parts.checkPerson ?? makeTurnstile(settings.turnstileSecret), clock,
+  }) : []
+  const tidy = () => guarded('tidying the list failing', () => settings.signupOpen ? subscribers.tidy() : undefined)
+  const cleanUp = () => guarded('cleaning up sign-ups failing', () => signup.cleanUp())
+
   const server = makeServer([
+    ...page,
     { method: 'GET', path: '/ready', handle: async (_req, res) => json(res, 200, { ready: true }) },
     {
       method: 'GET', path: '/health',
@@ -103,7 +131,7 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
         json(res, answer.healthy ? 200 : 503, answer)
       },
     },
-  ])
+  ], makeRedirect(settings))
 
   const prune = () => guarded('pruning failing', () => store.prune(clock.now()))
   const everyMinute = () => {
@@ -128,11 +156,14 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
       throw error
     }
     if (stopping.signal.aborted) return void server.close()
+    if (settings.signupHeld) log('sign-up stays closed', { reason: 'alerts go to another list than the one people join' })
     prune()
+    cleanUp()
+    tidy()
     guarded('mailer failing', () => mailer.flush())
     reader.start()
     workers.start()
-    timers.push(setInterval(everyMinute, MINUTE), setInterval(prune, DAY))
+    timers.push(setInterval(everyMinute, MINUTE), setInterval(prune, DAY), setInterval(cleanUp, HOUR), setInterval(tidy, DAY))
     guarded('health failing', () => health.minute())
   }
 
@@ -250,7 +281,7 @@ async function main(): Promise<void> {
     const engines = makeEngines(settings, judge)
     const resend = settings.mailMode === 'resend' ? makeResend(settings.resendApiKey) : null
     const built = service = buildService({
-      settings, judge, sources, clock: systemClock, fetchText, engines, resend, log,
+      settings, judge, sources, clock: systemClock, fetchText, engines, resend, list: resend, log,
     })
 
     const stop = () => {

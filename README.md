@@ -93,6 +93,12 @@ Settings go in `.env`, or in the environment. Never commit `.env`.
 | `MONITOR_URL` | an address called once a minute while healthy, for an outside monitor; empty for none | |
 | `CLAUDE_BIN` | the Claude Code command, as a name or an absolute path; empty turns Claude off | `claude` |
 | `GEMINI_MCP_URL` | the Gemini MCP address, password included; empty turns Gemini off | |
+| `PUBLIC_URL` | the sign-up page's own address, such as `https://alert.example.com`; empty for no page | |
+| `REDIRECT_HOSTS` | other hosts that forward to it, with commas between them | |
+| `CLIENT_IP_HEADER` | the header in which your own proxy puts the visitor's IP address | |
+| `RESEND_PUBLIC_SEGMENT_ID` | the id of the segment that people join | |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET` | the keys of a [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/) widget (free) | |
+| `SIGNUP_OPEN` | `1` opens sign-up; `0` shows the page with sign-up closed | `0` |
 
 `resend` mode doesn't start without `MAIL_FROM`, `OWNER_EMAIL` and the three `RESEND_` settings.
 
@@ -103,6 +109,23 @@ without one, by something other than this service's mail, and put its ping addre
 
 To see that mail arrives, run `npm run test-alert` in `resend` mode. It sends a made-up alert, with `בדיקת מערכת` as the
 quoted text, to your segment, and refuses if the segment has more than two contacts.
+
+## The sign-up page
+
+With `PUBLIC_URL` set, the service also serves a page, in Hebrew, where people join the list. Put a proxy with HTTPS in front of it.
+Whoever signs up gets an email with a link, and is added only after pressing a button on the page it opens. Each alert has Resend's
+unsubscribe link.
+
+- Set `CLIENT_IP_HEADER` only if a proxy you control always sets that header itself. Otherwise anyone can write any address in it,
+  and the limit of 5 sign-ups an hour from one address does nothing. Behind a proxy without it, all visitors share that limit.
+- Until it's confirmed, an address is kept in the database for up to 48 hours. After that it's only in Resend. Addresses are never logged.
+- Sign-up closes for the day after 80 confirmation emails, and altogether at 990 contacts: over 1,000, Resend's free plan refuses
+  every alert, to everyone. All contacts in the Resend account count, also those of your other projects.
+- Once a day those who unsubscribed are deleted from the segment's contacts, to free their places.
+- Sign-up stays closed while `RESEND_SEGMENT_ID`, the segment that gets the alerts, isn't the one people join.
+
+To try it on your own computer, use `log` mode, `PUBLIC_URL=http://localhost:4400`, `SIGNUP_OPEN=1` and Turnstile's
+[test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/). The link is printed instead of sent.
 
 ## Sources
 
