@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { MINUTE, systemClock } from '../src/clock.ts'
 import type { Engine, JudgeConfig } from '../src/judge.ts'
 import { readJudgeConfig } from '../src/judge.ts'
@@ -156,6 +156,23 @@ test('in log mode the email is printed, and nothing is asked of Resend', async (
   await wait(MINUTE)
   expect(logged.filter(line => line.includes('email printed'))).toHaveLength(1)
   expect(service.store.unsentEmails()).toEqual([])
+})
+
+test('what the service prints has the time of its own clock', async () => {
+  const printed = vi.spyOn(console, 'log').mockImplementation(() => {})
+  onTestFinished(() => { printed.mockRestore() })
+  pages.a = [REPORT]
+  const later = 90 * MINUTE
+  const service = buildService({
+    settings: settings({ mailMode: 'log' }), judge: CONFIG, sources: sources('a'), engines: [engine()], resend: null,
+    clock: { now: () => Date.now() + later }, fetchText: async url => (await fetchPages(url)).replaceAll(
+      new Date(NOW - MINUTE).toISOString(), new Date(NOW + later - MINUTE).toISOString()),
+  })
+  services.push(service)
+  await service.start()
+  await wait(MINUTE)
+  expect(printed.mock.calls).toEqual([
+    [expect.stringMatching(/^\{"time":"2026-12-22T15:30:\d\d\+02:00","event":"email printed, not sent",/)]])
 })
 
 test('three sources with the same event make one broadcast', async () => {
@@ -386,7 +403,7 @@ test('a bad setting ends the program with one line and no stack', () => {
     env: { PATH: process.env.PATH, MAIL_MODE: 'post', ALERT_DB: join(dir, 'x.db'), CLAUDE_BIN: NO_CLAUDE },
   })
   expect(run.status).toBe(1)
-  expect(run.stdout.trim().split('\n')).toEqual(['{"event":"not started","reason":"MAIL_MODE must be log or resend"}'])
+  expect(run.stdout).toMatch(/^\{"time":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+0[23]:00","event":"not started","reason":"MAIL_MODE must be log or resend"\}\n$/)
   expect(existsSync(join(dir, 'x.db'))).toBe(false)
 })
 

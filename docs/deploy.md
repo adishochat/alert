@@ -16,6 +16,7 @@ What this repository offers to whatever deploys it.
 | Must not be readable by other users | `.env` and `data/` |
 | Rollback | on a failed check, install the previous commit. It works on the newer database, because migrations only add |
 | Stop | `SIGTERM`, done within 5 seconds |
+| After any exit | must be started again, whatever the exit code: it ends itself after an unexpected error |
 
 The settings are described in the [README](../README.md#settings). The paths `data/` and `replay/data/` are relative to the
 installed folder; if `ALERT_DB` points elsewhere, the same two rules hold for its folder.

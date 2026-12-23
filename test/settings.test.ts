@@ -10,9 +10,12 @@ const resend = {
   RESEND_API_KEY: 'k-123', RESEND_DOMAIN_ID: 'domain-1', RESEND_SEGMENT_ID: 'segment-1',
 }
 
+const clock = { now: () => Date.parse('2026-12-23T12:05:09Z') }
+const time = '2026-12-23T14:05:09+02:00'
+
 function logged(secrets: string[], fields: Record<string, unknown>): string {
   const lines: string[] = []
-  makeLog(secrets, l => lines.push(l))('read failed', fields)
+  makeLog(secrets, clock, l => lines.push(l))('read failed', fields)
   expect(lines).toHaveLength(1)
   return lines[0]!
 }
@@ -49,9 +52,11 @@ test('an unknown mail mode is refused without showing it', () => {
   expect(() => readSettings({ MAIL_MODE: 'send' })).toThrow(/^MAIL_MODE must be log or resend$/)
 })
 
-test('the example file reads like an empty environment, apart from its sample sender', () => {
-  const example = parseEnv(readFileSync(new URL('../.env.example', import.meta.url), 'utf8'))
-  expect(readSettings(example as Record<string, string>)).toEqual({ ...readSettings({}), mailFrom: 'Alert <alert@example.com>' })
+test('the example file reads like an empty environment', () => {
+  const example = parseEnv(readFileSync(new URL('../.env.example', import.meta.url), 'utf8')) as Record<string, string>
+  expect(readSettings(example)).toEqual(readSettings({}))
+  // No sender that Resend would refuse.
+  expect(() => readSettings({ ...resend, ...example, MAIL_MODE: 'resend' })).toThrow(/MAIL_FROM/)
   expect(Object.keys(example).sort()).toEqual(['ALERT_DB', 'CLAUDE_BIN', 'GEMINI_MCP_URL', 'HOST', 'MAIL_FROM', 'MAIL_MODE', 'MONITOR_URL',
     'OWNER_EMAIL', 'PORT', 'RESEND_API_KEY', 'RESEND_DOMAIN_ID', 'RESEND_SEGMENT_ID'])
 })
@@ -69,7 +74,18 @@ test('hhmm is Israel time in winter and summer', () => {
 })
 
 test('a log line is JSON with the event and its fields', () => {
-  expect(JSON.parse(logged([], { source: 'n12', count: 2 }))).toEqual({ event: 'read failed', source: 'n12', count: 2 })
+  expect(JSON.parse(logged([], { source: 'n12', count: 2 }))).toEqual({ time, event: 'read failed', source: 'n12', count: 2 })
+})
+
+test('a log line begins with the time in Israel, by the clock it was given', () => {
+  let now = clock.now()
+  const lines: string[] = []
+  const log = makeLog([], { now: () => now }, l => lines.push(l))
+  log('one')
+  now += 2_500
+  log('two', { count: 2 })
+  expect(lines).toEqual([
+    '{"time":"2026-12-23T14:05:09+02:00","event":"one"}', '{"time":"2026-12-23T14:05:11+02:00","event":"two","count":2}'])
 })
 
 test('the log hides secrets anywhere in a line, also inside an error', () => {
@@ -90,16 +106,16 @@ test('an error keeps its message, stack, cause and code', () => {
 test('the log hides a secret that JSON escapes, in values and in names', () => {
   const secret = 'pa"ss\\word'
   const line = logged([secret], { note: `got ${secret}`, [secret]: 1 })
-  expect(JSON.parse(line)).toEqual({ event: 'read failed', note: 'got [hidden]', '[hidden]': 1 })
+  expect(JSON.parse(line)).toEqual({ time, event: 'read failed', note: 'got [hidden]', '[hidden]': 1 })
 })
 
 test('a secret inside a longer one does not leave the rest showing, and empty ones are ignored', () => {
   const line = logged(['', 'abc', 'abc-tail'], { note: 'abc-tail and abc' })
-  expect(JSON.parse(line)).toEqual({ event: 'read failed', note: '[hidden] and [hidden]' })
+  expect(JSON.parse(line)).toEqual({ time, event: 'read failed', note: '[hidden] and [hidden]' })
 })
 
 test('a BigInt is printed as its digits', () => {
-  expect(JSON.parse(logged([], { big: 12n }))).toEqual({ event: 'read failed', big: '12' })
+  expect(JSON.parse(logged([], { big: 12n }))).toEqual({ time, event: 'read failed', big: '12' })
 })
 
 test('an error that is its own cause is printed once', () => {
@@ -115,8 +131,8 @@ test('fields that cannot be printed still leave a line with the event, redacted'
   const unreadable = { get boom(): never { throw new Error('no') } }
   for (const fields of [{ cyclic }, unreadable, { toJSON: { toJSON() { throw new Error('no') } } }]) {
     const lines: string[] = []
-    makeLog(['s3cret'], l => lines.push(l))('lost s3cret', fields)
-    expect(lines.map(l => JSON.parse(l))).toEqual([{ event: 'lost [hidden]', unprintable: true }])
+    makeLog(['s3cret'], clock, l => lines.push(l))('lost s3cret', fields)
+    expect(lines.map(l => JSON.parse(l))).toEqual([{ time, event: 'lost [hidden]', unprintable: true }])
   }
 })
 

@@ -52,7 +52,7 @@ test('sends one broadcast to the owner\'s list', async () => {
   expect(calls).toEqual(['size seg_1', 'create', 'size seg_1', 'send b1'])
   expect(drafts).toHaveLength(1)
   expect(drafts[0]).toMatchObject({
-    segmentId: 'seg_1', from: settings.mailFrom, subject: '🔴 דיווח: 4 חמושים ליד גבול סוריה, כוחות הוקפצו',
+    name: 'test alert', segmentId: 'seg_1', from: settings.mailFrom, subject: '🔴 דיווח: 4 חמושים ליד גבול סוריה, כוחות הוקפצו',
   })
   expect(drafts[0]!.text).toContain('> "בדיקת מערכת"')
   expect(drafts[0]!.text).toContain('13:49 · קבינט מדיני ביטחוני')
@@ -115,5 +115,5 @@ test('in log mode it says so in one line and ends with an error', () => {
   const { status, stdout } = spawnSync(process.execPath, [program], { env: { PATH: process.env.PATH }, encoding: 'utf8' })
   expect(status).toBe(1)
   expect(stdout.trim().split('\n')).toHaveLength(1)
-  expect(JSON.parse(stdout)).toEqual({ event: 'test alert not sent', reason: expect.stringContaining('MAIL_MODE') })
+  expect(JSON.parse(stdout)).toEqual({ time: expect.any(String), event: 'test alert not sent', reason: expect.stringContaining('MAIL_MODE') })
 })

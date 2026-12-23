@@ -26,13 +26,23 @@ The full rules are in the [design](docs/superpowers/specs/2026-12-22-alert-desig
 terms is up to you.** Read the terms: Telegram's content terms, for example, limit what may be done with its pages, and
 a Claude plan's terms describe ordinary individual use.
 
-- Node.js 22.18 or later.
+- Linux or macOS, and Node.js 22.18 or later.
 - For Claude: [Claude Code](https://code.claude.com), installed and signed in as the user that runs the service.
 - For Gemini: an MCP server with an `ask_gemini` tool, reachable over HTTP. The service sends it one `tools/call` request
   with `prompt`, `system_instruction`, `model`, `temperature` and `max_output_tokens`, and no handshake before it.
 - To send mail: a [Resend](https://resend.com) account with a verified sending domain and a segment (a list of contacts).
 
 One engine is enough. To try the service without sending mail, you don't need Resend at all.
+
+## What it costs
+
+The service pays for nothing itself. It would cost money only if:
+
+- Claude Code is signed in with a pay-per-use account, such as an API key;
+- extra paid usage is switched on in your Claude plan;
+- billing is on for the project of your Gemini key.
+
+Look at these three once, before you start.
 
 ## Run it
 
@@ -86,7 +96,10 @@ Settings go in `.env`, or in the environment. Never commit `.env`.
 
 `resend` mode doesn't start without `MAIL_FROM`, `OWNER_EMAIL` and the three `RESEND_` settings.
 
-Use an outside monitor. A server that is down can't tell you so.
+Use an outside monitor: a server that is down can't tell you so, and neither can one whose mail doesn't go out. Take one
+that waits for pings, as is common for scheduled jobs. Set it to expect a ping every minute and to alarm you after 5 minutes
+without one, by something other than this service's mail, and put its ping address in `MONITOR_URL`. The pings stop while
+`/health` answers 503.
 
 To see that mail arrives, run `npm run test-alert` in `resend` mode. It sends a made-up alert, with `בדיקת מערכת` as the
 quoted text, to your segment, and refuses if the segment has more than two contacts.

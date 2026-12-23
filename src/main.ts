@@ -38,7 +38,7 @@ interface Parts {
 
 export function buildService(parts: Parts): { start(): Promise<void>; stop(): Promise<void>; server: Server; store: Store } {
   const { settings, judge, sources, clock, engines, resend } = parts
-  const log = parts.log ?? makeLog(secretsOf(settings))
+  const log = parts.log ?? makeLog(secretsOf(settings), clock)
   const store = new Store(settings.dbPath)
   const stopping = new AbortController()
   let closed = false
@@ -228,7 +228,7 @@ export function makeEngines(settings: Settings, judge: JudgeConfig, { repeatBusy
 }
 
 async function main(): Promise<void> {
-  let log: Log = makeLog([])
+  let log: Log = makeLog([], systemClock)
   let service: ReturnType<typeof buildService> | undefined
   let ending = false
 
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
 
   try {
     const settings = readSettings(process.env)
-    log = makeLog(secretsOf(settings))
+    log = makeLog(secretsOf(settings), systemClock)
     const judge = readJudgeConfig(inRepository('config/judge.json'))
     const sources = readSources(inRepository('config/sources.json'))
     const engines = makeEngines(settings, judge)

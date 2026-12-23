@@ -50,7 +50,8 @@ export async function sendTestAlert({ settings, resend, clock, log, sleep, elaps
   }
   const checked: Resend = {
     ...resend,
-    createBroadcast: draft => noting(() => resend.createBroadcast(draft)),
+    // Not the name of the service's first real alert, which the mailer would give it.
+    createBroadcast: draft => noting(() => resend.createBroadcast({ ...draft, name: 'test alert' })),
     broadcastStatus: id => noting(() => resend.broadcastStatus(id)),
     async sendBroadcast(id) {
       // Right before every send.
@@ -94,10 +95,10 @@ export async function sendTestAlert({ settings, resend, clock, log, sleep, elaps
 const isRefusal = (error: unknown) => error instanceof ResendError && error.refused
 
 async function main(): Promise<void> {
-  let log = makeLog([])
+  let log = makeLog([], systemClock)
   try {
     const settings = readSettings(process.env)
-    log = makeLog(secretsOf(settings))
+    log = makeLog(secretsOf(settings), systemClock)
     const resend = settings.mailMode === 'resend' ? makeResend(settings.resendApiKey) : null
     if (!await sendTestAlert({ settings, resend, clock: systemClock, log })) process.exitCode = 1
   } catch (error) {

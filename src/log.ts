@@ -1,17 +1,20 @@
-// The only way the program prints: one JSON line per event, with the secrets taken out.
-export function makeLog(secrets: string[], write: (line: string) => void = console.log) {
+import { timestamp, type Clock } from './clock.ts'
+
+// The only way the program prints: one JSON line per event, with the time in Israel first and the secrets taken out.
+export function makeLog(secrets: string[], clock: Clock, write: (line: string) => void = console.log) {
   // Also as JSON writes them. Longest first, so a secret inside another leaves nothing of it behind.
   const hidden = secrets.filter(Boolean)
     .flatMap(secret => [secret, JSON.stringify(secret).slice(1, -1)])
     .sort((a, b) => b.length - a.length)
 
   return (event: string, fields?: Record<string, unknown>): void => {
+    const time = timestamp(clock.now())
     let line: string
     try {
-      line = JSON.stringify({ event, ...fields }, printable())
+      line = JSON.stringify({ time, event, ...fields }, printable())
     } catch {
       // Logging must never stop the program, so a line with a cycle or a throwing getter loses its fields.
-      line = JSON.stringify({ event, unprintable: true })
+      line = JSON.stringify({ time, event, unprintable: true })
     }
     for (const secret of hidden) line = line.replaceAll(secret, '[hidden]')
     write(line)

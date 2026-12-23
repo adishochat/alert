@@ -22,6 +22,12 @@ function asUtc(at: number): number {
   return Date.UTC(part.year!, part.month! - 1, part.day, part.hour, part.minute, part.second)
 }
 
+// '2026-12-23T14:05:09+02:00' in Israel.
+export function timestamp(at: number): string {
+  const there = asUtc(at), hoursAhead = (there - Math.floor(at / 1000) * 1000) / HOUR
+  return `${new Date(there).toISOString().slice(0, 19)}+0${hoursAhead}:00`
+}
+
 function midnight(at: number): number {
   const ahead = (moment: number) => asUtc(moment) - Math.floor(moment / 1000) * 1000
   const start = asUtc(at) - asUtc(at) % (24 * HOUR)
