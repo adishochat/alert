@@ -56,6 +56,8 @@ an hour when there is nothing else to ask it. The test counts toward that engine
 `Ctrl-C` or `SIGTERM` stops it. What it has read is kept in the database, so a restart goes on where it stopped.
 Run one copy at a time for each database.
 
+What an automatic deployment needs to know is in [docs/deploy.md](docs/deploy.md).
+
 ## Settings
 
 Settings go in `.env`, or in the environment. Never commit `.env`.
