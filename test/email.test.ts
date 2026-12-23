@@ -170,6 +170,26 @@ test('a Latin ending on a Hebrew name goes too', () => {
   expect(cleanTitle('ראו דוגמה.com/x ודוגמה.co.il כאן', 50, '')).not.toMatch(/\.[a-z]/)
 })
 
+test.each([
+  'דוגמה.com', 'דוגמה.il', 'דוגמה.co.il', 'דוגמה.org.il', 'דוגמה.gov.il', 'דוגמה.ORG.IL', 'דוגמה.net.il/x?y=1', 'דוגמה.com.au', 'דוגמה.org.co',
+  'דוגמה.a-b.org.il',
+])('a Hebrew name loses its whole ending: %s', address => {
+  expect(cleanTitle(`ראו ${address} כאן. ב${address}`, 50, '')).toBe('ראו דוגמה כאן. בדוגמה')
+})
+
+test('what is no part of the ending stays', () => {
+  expect(cleanTitle('ראו דוגמה.org.il. נפצעו 3, ב-דוגמה.com.5 נורו', 50, '')).toBe('ראו דוגמה. נפצעו 3, ב-דוגמה.5 נורו')
+  expect(cleanTitle('ראו.comments בדרך', 50, '')).toBe('ראו.comments בדרך')
+})
+
+test.each([...'״׳־«•*'])('an address ends before %s and a Hebrew word', mark => {
+  for (const address of ['https://example.com/a', 'www.example.com', 'example.com/a', 'example.co.il', 'https://example.com/א'])
+    expect(cleanTitle(`ירי ${address}${mark}בצומת תפוח`, 50, '')).toBe(`ירי ${mark}בצומת תפוח`)
+  expect(cleanTitle(`דוגמה.org.il/a${mark}בצומת`, 50, '')).toBe(`דוגמה${mark}בצומת`)
+  // Within the address it is a part of it.
+  expect(cleanTitle(`ירי https://example.com/a${mark}b בצומת`, 50, '')).toBe('ירי בצומת')
+})
+
 test('punctuation around an address stays', () => {
   expect(cleanTitle('ראו (example.com). כן: a@example.com, ב-bit.ly/x', 50, '')).toBe('ראו (). כן: , ב-')
 })
@@ -189,7 +209,8 @@ test('a post that is only an address gets no quote box, and cannot be the title'
 
 test.each([
   'a.'.repeat(50_000), 'a'.repeat(100_000), '.'.repeat(100_000) + 'a', 'a.a1'.repeat(25_000), '@a.bc'.repeat(20_000),
-  'א.com'.repeat(20_000), 'ab.cd/'.repeat(17_000),
+  'א.com'.repeat(20_000), 'ab.cd/'.repeat(17_000), 'א.org.il'.repeat(12_000), 'א' + '.a'.repeat(50_000), 'א.a'.repeat(33_000),
+  'א' + '.org'.repeat(25_000), 'א.' + 'a-'.repeat(50_000), 'https://a' + '״'.repeat(100_000), 'www.a״א'.repeat(15_000),
   `a.co/${','.repeat(100_000)}`, 'www.a,א'.repeat(15_000), '\u{1F3F4}' + '\u{E0061}'.repeat(50_000), '😀\u200d'.repeat(30_000),
 ])('a hostile post is read in linear time (%#)', { timeout: 20_000 }, text => {
   const began = performance.now()

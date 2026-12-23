@@ -44,10 +44,11 @@ const invisible =
 const withoutInvisible = (text: string) => text.replace(invisible, (_, kept?: string) => kept ?? '')
 // Mail programs turn bare addresses into links, so none from a post may stay. All patterns here must be linear.
 // What is left of an address once it has begun. It ends before punctuation that a Hebrew letter follows.
-const tail = String.raw`(?:(?![,;:!?.()\[\]{}<>"'“”‘’…|–—][א-ת])\S)*`
+const tail = String.raw`(?:(?![,;:!?.()\[\]{}<>"'“”‘’…|–—״׳־«•*][א-ת])\S)*`
 const links = new RegExp(String.raw`(?:(?:https?|ftp|tg):\/\/|mailto:|www\.)${tail}`, 'giu')
-// A Latin ending on a Hebrew name.
-const hebrewNames = new RegExp(String.raw`(?<=\p{Script=Hebrew})\.(?:com|net|org|info|il)(?![a-z])(?:(?=\/)${tail})?`, 'giu')
+// The whole Latin ending on a Hebrew name, such as .org.il.
+const ending = String.raw`(?:\.[a-z\d\-]+)*?\.(?:com|net|org|info|il)(?![a-z])(?:\.[a-z]{2,})*`
+const hebrewNames = new RegExp(String.raw`(?<=\p{Script=Hebrew})${ending}(?:(?=\/)${tail})?`, 'giu')
 // Letters that aren't Hebrew, digits and dots. Each whole run is matched once, which keeps the search linear.
 const runs = /(?<![[\p{L}\p{M}\p{N}_\-.。．｡]--\p{Script=Hebrew}])[[\p{L}\p{M}\p{N}_\-.。．｡]--\p{Script=Hebrew}]+/gv
 const localPart = /^[[\p{L}\p{M}\p{N}.!#$%&'*+\-=?^_`\{\|\}~]--\p{Script=Hebrew}]$/v
