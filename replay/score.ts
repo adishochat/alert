@@ -8,6 +8,8 @@ import type { Span } from './fetch.ts'
 import { samePost, type Problem, type Run, type Sent } from './simulate.ts'
 
 const MOST_EVENTS = 30
+// The service has doubtful answers too, and in seven weeks there are always some.
+const QUESTIONS_PER_DOUBTFUL = 100
 
 export const SETS = ['both', 'claude', 'gemini'] as const
 export type SetName = (typeof SETS)[number]
@@ -173,6 +175,8 @@ export function scoreText(o: { cases: { of: Case; result: Result }[]; full: Resu
     '== The whole span, posts grouped by 10 minutes',
     ...fullText(full, cases.map(({ of }) => of), config),
     '',
+    doubtfulText(run.map(({ runs }) => runs), Array.isArray(full) ? [] : [full]),
+    '',
     '== To read. None of this fails',
     ...toPrint.flatMap(one => all.filter(({ runs }) => holds(runs.both.span, one.window))
       .flatMap(({ name, runs }) => SETS.map(set => printed(one, name, set, runs[set])))),
@@ -211,6 +215,14 @@ function doubts(runs: Run[]): string {
   return `${problemText(runs.flatMap(run => run.problems))}; emails from words alone: ${byWords}`
 }
 
+function doubtfulText(cases: Runs[], full: Runs[]): string {
+  // The three sets share many questions.
+  const count = (runs: Runs[]) => new Set(runs.flatMap(one => SETS.flatMap(set => [...one[set].doubtful]))).size
+  const inCases = count(cases), inFull = count(full)
+  return `Doubtful questions: ${inCases} in the cases, ${inFull} in the whole span${inCases + inFull
+    ? '. To ask them once more: npm run replay -- cases --ask-again --max-calls <n>, and the same with full' : ''}`
+}
+
 function emailText(email: Sent, config: JudgeConfig): string {
   const { kind, at, post, by, report } = email
   return `${hhmm(at)}  ${kind.padEnd(7)}  ${by.join(' and ')}${report && by.length === 1 && report.by !== 'words' ? ` ${report.sure}` : ''}, `
@@ -245,10 +257,13 @@ function fullText(full: Result, cases: Case[], config: JudgeConfig): string[] {
   return SETS.flatMap(set => {
     const run = full[set], events = eventsWithEmail(run)
     const held = run.answers.filter(({ row }) => row.outcome === 'capped').length
+    const questions = run.asked.claude + run.asked.gemini, doubtful = run.doubtful.size
     return [
       `${set}: ${events} events with an email, at most ${MOST_EVENTS} pass${
-        events > MOST_EVENTS ? ': FAIL' : run.stopped ? ': unfinished' : run.problems.length ? ': not proven' : ''}${
-        run.stopped ? `; stopped at ${moment(run.stopped.at)}` : ''}; ${doubts([run])}${
+        events > MOST_EVENTS ? ': FAIL' : run.stopped ? ': unfinished'
+          : doubtful * QUESTIONS_PER_DOUBTFUL > questions ? ': not proven' : ''}${
+        run.stopped ? `; stopped at ${moment(run.stopped.at)}` : ''}; ${
+        doubtful} of ${questions} questions doubtful, at most 1 in ${QUESTIONS_PER_DOUBTFUL}; ${doubts([run])}${
         held ? `; the cap of 5 an hour and 10 a day held back ${held}` : ''}`,
       ...run.emails.map(email => {
         const inCase = cases.find(one => isIn(one.window, email.post))

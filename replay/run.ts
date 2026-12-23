@@ -22,7 +22,8 @@ const USAGE = `Use one of:
   npm run replay -- full --max-calls <n>               run the whole span; run it again to go on
   npm run replay -- score                              print the results, without any call
   npm run replay -- find "<text>"                      search the downloaded posts
-Without --max-calls, cases and full use the saved answers only.`
+Without --max-calls, cases and full use the saved answers only. With --ask-again too, they ask once more the questions whose
+answer is doubtful: it couldn't be read, had entries dropped, or needed more tries than the service makes.`
 
 const GROUP_MINUTES = 10
 // What a call takes, for counting how many a run needs.
@@ -39,7 +40,7 @@ interface Deps {
 // Returns false when something is left to do. Throws when a command can't be understood or the download stops.
 export async function replay(args: string[], deps: Deps): Promise<boolean> {
   const { dir, sources, config, cases: { full, cases, toPrint }, print } = deps
-  const { command, names, maxCalls } = readArgs(args)
+  const { command, names, maxCalls, askAgain } = readArgs(args)
   const archive = new Archive(dir, sources)
 
   // Each window three times, each time with a memory of its own.
@@ -66,7 +67,7 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
   }
 
   async function runAnd(windows: { name: string; span: Span }[], isFull: boolean): Promise<boolean> {
-    const answers = answersWith(maxCalls)
+    const answers = answersWith(maxCalls, askAgain ? [command, ...names].join(' ') : undefined)
     const why = new Set<string>()
     for (const { name, span } of windows) {
       const left = await answered(name, span, isFull, answers.ask)
@@ -74,10 +75,11 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
     }
     print(`New calls: claude ${answers.made.claude}, gemini ${answers.made.gemini}. See the results with: npm run replay -- score`)
     if (why.size) print(`Not finished. ${[...why].join('\n')}`)
+    else answers.finished()
     return !why.size
   }
 
-  function answersWith(maxCalls: number): Answers {
+  function answersWith(maxCalls: number, askAgain?: string): Answers {
     const stopping = new AbortController()
     // A call that was cut off would have to be made again.
     if (maxCalls) deps.onInterrupt(() => {
@@ -86,7 +88,7 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
     })
     return new Answers({
       stopping: stopping.signal,
-      path: join(dir, 'answers.jsonl'), config, instructions: deps.instructions, maxCalls, sleep: deps.sleep, print,
+      path: join(dir, 'answers.jsonl'), config, instructions: deps.instructions, maxCalls, askAgain, sleep: deps.sleep, print,
       engines: maxCalls ? deps.makeEngines() : [],
     })
   }
@@ -157,21 +159,22 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
 
 type Command = 'fetch' | 'cases' | 'full' | 'score' | 'find'
 
-function readArgs(args: string[]): { command: Command; names: string[]; maxCalls: number } {
+function readArgs(args: string[]): { command: Command; names: string[]; maxCalls: number; askAgain: boolean } {
   const usage = (problem: string) => new Error(`${problem}\n${USAGE}`)
   let parsed
   try {
-    parsed = parseArgs({ args, allowPositionals: true, options: { 'max-calls': { type: 'string' } } })
+    parsed = parseArgs({ args, allowPositionals: true, options: { 'max-calls': { type: 'string' }, 'ask-again': { type: 'boolean' } } })
   } catch (error) {
     throw usage(error instanceof Error ? error.message : 'Unknown option')
   }
-  const { positionals: [command, ...names], values: { 'max-calls': limit } } = parsed
+  const { positionals: [command, ...names], values: { 'max-calls': limit, 'ask-again': askAgain = false } } = parsed
   if (command !== 'fetch' && command !== 'cases' && command !== 'full' && command !== 'score' && command !== 'find')
     throw usage(command ? `Unknown command: ${command}` : 'No command')
   if (limit !== undefined && !(/^\d+$/.test(limit) && Number(limit) > 0)) throw usage('--max-calls must be a whole number above 0')
   if (limit !== undefined && command !== 'cases' && command !== 'full') throw usage(`${command} makes no calls`)
+  if (askAgain && limit === undefined) throw usage('--ask-again needs --max-calls')
   if (command === 'find' ? !names.join(' ').trim() : command !== 'cases' && names.length) throw usage(`What to ${command}?`)
-  return { command, names, maxCalls: Number(limit ?? 0) }
+  return { command, names, maxCalls: Number(limit ?? 0), askAgain }
 }
 
 // The replay makes and counts its own tries, so here one call is one request.

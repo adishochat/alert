@@ -32,33 +32,52 @@ const PAUSES_MS = [5_000, 15_000, 30_000, 60_000]            // between the trie
 const UNREADABLE_TRIES = 2
 
 // Gives the saved answer to a question, or asks the engine if a new call is allowed. Every new call counts, also one that
-// fails, and every answer and failed try is saved as soon as it's there.
+// fails, and every answer and failed try is saved as soon as it's there. A clean answer is never asked for again.
 export class Answers {
   readonly made: Record<EngineName, number> = { claude: 0, gemini: 0 }
   private o: {
     path: string; config: JudgeConfig; instructions: Record<EngineName, string>; engines: Engine[]; maxCalls: number
+    askAgain?: string                                        // the command that asks doubtful questions once more
     stopping?: AbortSignal                                   // once aborted, no new call begins
     elapsed?: () => number; sleep?: (ms: number) => Promise<unknown>; print?: (line: string) => void
   }
   private saved = new Map<string, Saved>()
-  private failed = new Map<string, FailedTry[]>()            // for the questions without an answer yet
+  private failed = new Map<string, FailedTry[]>()            // since the question's last answer
+  private done = new Set<string>()                           // not to be asked again by this command
   private givenUp: Partial<Record<EngineName, string>> = {}
   private broken: { error: unknown } | undefined             // why nothing can be saved
 
   constructor(o: Answers['o']) {
     this.o = o
-    for (const { key, engine, failedTry, ...saved } of readRecords(o.path)) {
-      if (failedTry) this.failedTries(key).push(failedTry)
-      else this.saved.set(key, saved)
+    for (const { key, engine, failedTry, stillDoubtful, finished, ...saved } of readRecords(o.path)) {
+      if (finished) {
+        if (finished === o.askAgain) this.done.clear()
+      } else if (failedTry) this.failedTries(key).push(failedTry)
+      else {
+        this.failed.delete(key)
+        if (!stillDoubtful) this.saved.set(key, saved)
+        else if (stillDoubtful === o.askAgain) this.done.add(key)
+      }
     }
   }
 
   readonly ask: Ask = async (name, input) => {
-    const key = this.keyOf(name, input), failed = this.failedTries(key)
-    const { sleep = realSleep } = this.o
+    const key = this.keyOf(name, input), old = this.saved.get(key)
+    const { sleep = realSleep, askAgain } = this.o
+    if (old && !(askAgain && !this.done.has(key) && doubtsAbout(name, input, old).length)) return old
+    const failed = this.failedTries(key)
+    // A doubtful answer never takes the place of another.
+    const settle = (answer: Saved): Saved => {
+      if (old && doubtsAbout(name, input, answer).length) {
+        this.leave(key, name)
+        return old
+      }
+      this.append({ key, engine: name, ...answer })
+      this.saved.set(key, answer)
+      this.done.add(key)
+      return answer
+    }
     for (let tries = 1; ; tries++) {
-      const known = this.saved.get(key)
-      if (known) return known
       let engine = this.engineFor(name)
       if (tries > 1) {
         await sleep(PAUSES_MS[tries - 2]!)
@@ -68,8 +87,7 @@ export class Answers {
       const ms = failed.reduce((sum, one) => sum + one.ms, tried.ms)
       if ('result' in tried) {
         const { raw, tokensIn, tokensOut } = tried.result
-        this.save(key, name, { raw, ms, tokensIn, tokensOut, failed })
-        continue
+        return settle({ raw, ms, tokensIn, tokensOut, failed })
       }
       const { reason } = tried
       // A refusal is no failed try: the engine wasn't asked, and the replay needs far more calls a day than the service.
@@ -80,10 +98,24 @@ export class Answers {
       }
       // Saved too: the engine did answer, and without this the run might never get past the question.
       if (failed.filter(one => one.reason === 'bad_answer').length >= UNREADABLE_TRIES)
-        this.save(key, name, { raw: null, ms, tokensIn: 0, tokensOut: 0, failed })
-      else if (isRefused || tries > PAUSES_MS.length)
+        return settle({ raw: null, ms, tokensIn: 0, tokensOut: 0, failed })
+      if (isRefused || tries > PAUSES_MS.length) {
         this.givenUp[name] = `${NAMES[name]} can't answer now (${reason}). Run the same command again later.`
+        // Or the next run would get no further than this question.
+        if (old && !isRefused) this.leave(key, name)
+      }
     }
+  }
+
+  // The command got to its end. The next one like it may ask the questions that are still doubtful once more.
+  finished(): void {
+    if (this.o.askAgain) this.append({ finished: this.o.askAgain })
+  }
+
+  // Asked again, and as doubtful as before. Saved, because a command that was stopped goes on with the others.
+  private leave(key: string, engine: EngineName): void {
+    this.append({ key, engine, stillDoubtful: this.o.askAgain })
+    this.done.add(key)
   }
 
   private async call(engine: Engine, input: string): Promise<{ result: CallResult; ms: number } | FailedTry> {
@@ -117,11 +149,6 @@ export class Answers {
     return engine!
   }
 
-  private save(key: string, engine: EngineName, saved: Saved): void {
-    this.append({ key, engine, ...saved })
-    this.saved.set(key, saved)
-  }
-
   // What can't be saved would be asked again, so then nothing more is asked at all.
   private append(record: object): void {
     try {
@@ -143,6 +170,14 @@ export class Answers {
     return createHash('sha256')
       .update(JSON.stringify([name, model, effort, this.o.instructions[name], answerSchema, input])).digest('hex')
   }
+}
+
+// Why the service couldn't have used this answer, or not all of it, or wouldn't have had it.
+export type Doubt = 'unreadable' | 'dropped' | 'late'
+function doubtsAbout(name: EngineName, input: string, { raw, failed }: Saved): Doubt[] {
+  if (raw === null) return ['unreadable']
+  const isWhole = !readHits(raw, JSON.parse(input).posts).dropped.length
+  return [...(isWhole ? [] : ['dropped' as const]), ...(isInTime(name, failed) ? [] : ['late' as const])]
 }
 
 // Whether the service would have had this answer too. It asks at most twice, and its Gemini repeats a busy request once.
@@ -231,15 +266,15 @@ class SimulatedTime implements Clock, Timers {
 export const READ_MS = 617
 
 export interface Sent extends EmailRequest { at: number; report: AnswerRow | undefined }   // report: the answer that sent it
-// An answer that the service couldn't have used, or not all of it, or that it wouldn't have had. `at`: when the question
-// was asked, or for dropped entries when the answer came.
-export interface Problem { kind: 'unreadable' | 'dropped' | 'late'; at: number }
+// `at`: when the question was asked, or for dropped entries when the answer came.
+export interface Problem { kind: Doubt; at: number }
 export interface Run {
   span: Span
   emails: Sent[]
   answers: { row: AnswerRow; post: Post; seenAt: number }[]
-  asked: Record<EngineName, number>                          // how often each engine was asked, saved answers included
+  asked: Record<EngineName, number>                          // how many questions each engine got, saved answers included
   problems: Problem[]
+  doubtful: Set<Saved>                                       // the answers with a problem, or two
   stopped: { at: number; why: string } | null
 }
 
@@ -264,7 +299,7 @@ export async function simulate(o: {
   const queue = makeQueueEmail(store, sources, time)
   const emails: Omit<Sent, 'report'>[] = []
   const asked = { claude: 0, gemini: 0 }
-  const dropped: Problem[] = [], doubtful = new Map<Saved, Problem>()
+  const given = new Map<Saved, Problem[]>()
   let stopped: Run['stopped'] = null
   let fault: { error: unknown } | undefined
 
@@ -273,14 +308,13 @@ export async function simulate(o: {
     name,
     ask: (input, signal) => new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(new EngineError('other', 'the call was aborted')))
-      asked[name]++
       const at = time.now()
       time.hold(ask(name, input).then(saved => {
-        const isUnreadable = saved.raw === null
-        if (!doubtful.has(saved) && (isUnreadable || !isInTime(name, saved.failed)))
-          doubtful.set(saved, { kind: isUnreadable ? 'unreadable' : 'late', at })
-        // The workers ask again about an answer they can't read, so each time takes one try.
-        time.setTimeout(() => resolve(saved), isUnreadable ? saved.failed.at(-1)!.ms : saved.ms)
+        // The workers ask again about an answer they can't read, so each time takes one try, and it's one question.
+        time.setTimeout(() => resolve(saved), saved.raw === null ? saved.failed.at(-1)!.ms : saved.ms)
+        if (given.has(saved)) return
+        asked[name]++
+        given.set(saved, doubtsAbout(name, input, saved).map(kind => ({ kind, at: kind === 'dropped' ? at + saved.ms : at })))
       }, error => {
         if (error instanceof NoAnswer) stopped ??= { at: time.now(), why: error.message }
         else fault ??= { error }
@@ -302,10 +336,7 @@ export async function simulate(o: {
       },
     },
     // The live service goes on after a fault. A result with one in it would be worth nothing.
-    log: (event, { error } = {}) => {
-      if (event === 'answer entries dropped') dropped.push({ kind: 'dropped', at: time.now() })
-      if (error && !(error instanceof EngineError)) fault ??= { error }
-    },
+    log: (_, { error } = {}) => { if (error && !(error instanceof EngineError)) fault ??= { error } },
   })
 
   // The same as the live reader's rows.
@@ -352,7 +383,7 @@ export async function simulate(o: {
     row.outcome === 'email' && row.eventId === email.eventId && row.answeredAt === email.at && samePost(post, email.post))?.row
   return {
     span, emails: emails.map(email => ({ ...email, report: reportOf(email) })), answers, asked,
-    problems: [...doubtful.values(), ...dropped], stopped,
+    problems: [...given.values()].flat(), doubtful: new Set([...given.keys()].filter(saved => given.get(saved)!.length)), stopped,
   }
 }
 

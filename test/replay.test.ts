@@ -241,6 +241,22 @@ beforeEach(() => {
   gemini = new FakeEngine('gemini', attack)
 })
 
+// Answers that the service wouldn't have had, or that nobody could read, whenever this post is asked about.
+const unread = (when: string) => function (this: FakeEngine, input: string): CallResult {
+  const result = FakeEngine.prototype.answer.call(this, input)
+  return JSON.parse(input).posts.some((post: { text: string }) => post.text === when) ? { ...result, raw: 'nonsense' } : result
+}
+const dropping = (when: string) => (text: string, id: number) => text === when ? hit(id, { sure: 0 }) : attack(text, id)
+const slow = (when: string, failures = 2) => (text: string, id: number) => {
+  if (text === when && failures-- > 0) throw new EngineError('timeout')
+  return attack(text, id)
+}
+const DOUBTFUL = [
+  ['unreadable', () => { claude.answer = unread('ירי') }],
+  ['dropped', () => { claude.judge = dropping('ירי') }],
+  ['late', () => { claude.judge = slow('ירי') }],
+] as const
+
 type AnswersDeps = ConstructorParameters<typeof Answers>[0]
 const answers = (maxCalls = Infinity, change: Partial<AnswersDeps> = {}) => new Answers({
   path: join(dir, 'answers.jsonl'), config: CONFIG, instructions: { claude: 'judge', gemini: 'judge, JSON only' },
@@ -595,6 +611,90 @@ describe('calls', () => {
   })
 })
 
+describe('asking again', () => {
+  const window = upTo(90)
+  const only = onlyEngine('claude', CONFIG)
+  const again = (maxCalls = Infinity) => answers(maxCalls, { askAgain: 'cases' })
+
+  test.each(DOUBTFUL)('a clean answer takes the place of one that was %s, and nothing else is asked', async (kind, spoil) => {
+    add('ירי', 5)
+    add('ירי ברור', 40)
+    spoil()
+    expect((await run(window, answers(), only)).problems.map(problem => problem.kind)).toEqual([kind])
+    claude = new FakeEngine('claude', attack)
+    expect(await run(window, answers(), only)).toMatchObject({ problems: [{ kind }] })  // not without the option
+    expect(claude.inputs).toEqual([])
+    for (const given of [again, again, () => answers(0)])
+      expect(await run(window, given(), only)).toMatchObject({ stopped: null, problems: [], doubtful: new Set() })
+    expect(claude.texts).toEqual([['ירי']])
+  })
+
+  test.each(DOUBTFUL)('a doubtful answer changes nothing about one that was %s', async (_, spoil) => {
+    add('ירי', 5)
+    add('פיגוע', 5)
+    spoil()
+    const before = await run(window, answers(), only)
+    for (const [calls, change] of [
+      [2, () => { claude.answer = unread('ירי') }], [3, () => { claude.judge = slow('ירי') }],
+      [1, () => { claude.judge = (text, id) => text === 'ירי' ? hit(id, { sure: 0 }) : undefined }],
+    ] as const) {
+      claude = new FakeEngine('claude')
+      change()
+      const given = again()
+      // Once in all, however many runs need it.
+      for (let runs = 0; runs < 2; runs++) expect(await run(window, given, only)).toEqual(before)
+      given.finished()
+      expect(claude.inputs).toHaveLength(calls)
+      expect(await run(window, answers(0), only)).toEqual(before)
+    }
+  })
+
+  test('what a new answer makes the engine see for the first time is asked too', async () => {
+    add('ירי', 5)
+    add('ירי ברור', 40)
+    claude.answer = unread('ירי')
+    await run(window, answers(), only)
+    claude = new FakeEngine('claude', (text, id) => text === 'ירי' ? hit(id) : undefined)
+    expect(sent(await run(window, again(), only))).toEqual([['first', 'ירי', 'claude']])
+    expect(claude.asked.map(input => [input.posts[0]!.text, input.open_events.length])).toEqual([['ירי', 0], ['ירי ברור', 1]])
+  })
+
+  test('an answer that is new in this run is not asked for again', async () => {
+    add('ירי', 5)
+    claude.judge = dropping('ירי')
+    const given = again()
+    for (let runs = 0; runs < 2; runs++) expect((await run(window, given, only)).problems).toHaveLength(1)
+    expect(claude.inputs).toHaveLength(1)
+  })
+
+  test('it has the same tries as the service, also when a stop comes between them', async () => {
+    add('ירי', 5)
+    claude.judge = dropping('ירי')
+    await run(window, answers(), only)
+    claude = new FakeEngine('claude', slow('ירי', 1))
+    expect((await run(window, again(1), only)).stopped?.why).toContain('made its 1 new calls')
+    expect(await run(window, answers(0), only)).toMatchObject({ stopped: null, problems: [{ kind: 'dropped' }] })
+    const after = await run(window, again(1), only)
+    expect(after).toMatchObject({ stopped: null, problems: [] })
+    expect(after.answers[0]!.row.answeredAt).toBe(seen(5) + 8 * SECOND)                 // both tries
+    expect(claude.inputs).toHaveLength(2)
+  })
+
+  test('an engine that does not answer ends the run, and the next run goes past that question', async () => {
+    add('ירי', 5)
+    add('ירי', 40)
+    claude.judge = dropping('ירי')
+    const before = await run(window, answers(), only)
+    claude = new FakeEngine('claude', slow('ירי', 5))
+    expect((await run(window, again(), only)).stopped).toMatchObject({ at: seen(5), why: expect.stringContaining('(timeout)') })
+    expect(claude.inputs).toHaveLength(5)
+    const after = await run(window, again(), only)
+    expect(after.stopped).toBeNull()
+    expect(after.problems).toEqual(before.problems.slice(0, 1))
+    expect(claude.inputs).toHaveLength(6)
+  })
+})
+
 // The score
 
 describe('score', () => {
@@ -627,29 +727,13 @@ describe('score', () => {
       .toContain('claude  FAIL        the first email is about something else\n')
   })
 
-  // The answers that the service wouldn't have had, or that nobody could read.
-  const unread = (when: string) => function (this: FakeEngine, input: string): CallResult {
-    const result = FakeEngine.prototype.answer.call(this, input)
-    return JSON.parse(input).posts.some((post: { text: string }) => post.text === when) ? { ...result, raw: 'nonsense' } : result
-  }
-  const dropping = (when: string) => (text: string, id: number) => text === when ? hit(id, { sure: 0 }) : attack(text, id)
-  const slow = (when: string) => {
-    let failures = 2
-    return (text: string, id: number) => {
-      if (text === when && failures-- > 0) throw new EngineError('timeout')
-      return attack(text, id)
-    }
-  }
-  test.each([
-    ['unreadable', () => { claude.answer = unread('ירי') }],
-    ['dropped', () => { claude.judge = dropping('ירי') }],
-    ['late', () => { claude.judge = slow('ירי') }],
-  ] as const)('a result that hangs on an answer that was %s is not proven, and a fail stays a fail', async (kind, spoil) => {
+  test.each(DOUBTFUL)('a result that hangs on an answer that was %s is not proven, and a fail stays a fail', async (kind, spoil) => {
     const nothing = send('a/9')
     add('ירי', 5)
     spoil()
     const quiet = await run(window, answers(), alone)
-    expect(quiet.problems.map(problem => problem.kind)).toEqual([kind])
+    // What was dropped is missing from when the answer came.
+    expect(quiet.problems).toEqual([{ kind, at: seen(5) + (kind === 'dropped' ? 4 * SECOND : 0) }])
     expect([verdict(mustNot, quiet), verdict(nothing, quiet)]).toEqual(['not proven', 'fail'])
     // With an alert after it, and then with one before it.
     const event = add('פיגוע', 20)
@@ -681,8 +765,29 @@ describe('score', () => {
     expect(told).toContain('both: 1 of 1 must-send pass, 0 fail, 0 not proven; 0 of 2 must-not pass, 1 fail, 1 not proven; '
       + 'answers: 1 unreadable, 1 with dropped entries, 0 late; emails from words alone: 1\n')
     expect(told).toContain('both    NOT PROVEN  no email; answers: 1 unreadable, 1 with dropped entries, 0 late\n')
-    expect(told).toContain('both: 0 events with an email, at most 30 pass: not proven; answers: 1 unreadable, 1 with dropped entries, 0 late')
+    expect(told).toContain('both: 0 events with an email, at most 30 pass: not proven; 2 of 2 questions doubtful, at most 1 in 100; '
+      + 'answers: 1 unreadable, 1 with dropped entries, 0 late')
     expect(told).toContain('y (full, both): no email, and not listed by any engine; answers: 1 unreadable, 1 with dropped entries, 0 late\n')
+  })
+
+  test('the whole span is proven while at most 1 in 100 of its questions are doubtful', async () => {
+    add('ירי', 5)
+    claude.answer = unread('ירי')                                                        // the workers ask twice, about one question
+    gemini.judge = (text, id) => {
+      if (gemini.inputs.length < 3) throw new EngineError('timeout')
+      return dropping('ירי')(text, id)                                                   // late, and with a dropped entry
+    }
+    const quiet = await run(window, answers())
+    expect(quiet.problems).toHaveLength(3)
+    expect([quiet.asked, quiet.doubtful.size]).toEqual([{ claude: 1, gemini: 1 }, 2])
+    const told = (claude: number, change: Partial<Run> = {}) => {
+      const run = { ...quiet, asked: { claude, gemini: 100 }, ...change }
+      return scoreText({ cases: [], full: { both: run, claude: run, gemini: run }, toPrint: [], config: CONFIG })
+    }
+    expect(told(100)).toContain('both: 0 events with an email, at most 30 pass; 2 of 200 questions doubtful, at most 1 in 100; answers: ')
+    expect(told(99)).toContain('both: 0 events with an email, at most 30 pass: not proven; 2 of 199 questions doubtful, at most 1 in 100; ')
+    expect(told(100, { doubtful: new Set() })).toContain('at most 30 pass; 0 of 200 questions doubtful, at most 1 in 100; ')
+    expect(told(99, { stopped: { at: minute(9), why: '' } })).toMatch(/pass: unfinished; stopped at [^;]*; 2 of 199 questions doubtful/)
   })
 
   test('no email fails a must-send, and passes a must-not', async () => {
@@ -984,6 +1089,72 @@ describe('the command', () => {
     expect(await command('full', '--max-calls', '99')).toBe(true)
     expect([claude.inputs.length, gemini.inputs.length]).toEqual([6, 6])
   })
+
+  // Claude's answers have a dropped entry, each time. No event opens, so the three sets ask the same questions.
+  async function spoiled(): Promise<void> {
+    for (let i = 0; i < 4; i++) add(`ירי ${i}`, 200 + i * 30)
+    save()
+    claude.judge = (_, id) => hit(id, { sure: 0 })
+    gemini.judge = () => undefined
+    for (const which of ['cases', 'full']) expect(await command(which, '--max-calls', '99')).toBe(true)
+    claude.inputs = []
+    gemini.inputs = []
+  }
+  const scored = async () => {
+    printed = []
+    await command('score')
+    return text()
+  }
+
+  test('the score says how many questions are doubtful, each counted once, and how to ask them again', async () => {
+    await spoiled()
+    expect(await scored()).toContain('Doubtful questions: 2 in the cases, 6 in the whole span. To ask them once more: '
+      + 'npm run replay -- cases --ask-again --max-calls <n>, and the same with full\n')
+    claude.judge = () => undefined
+    for (const which of ['cases', 'full']) expect(await command(which, '--max-calls', '99')).toBe(true)
+    expect(claude.inputs).toEqual([])
+    for (const which of ['cases', 'full']) expect(await command(which, '--ask-again', '--max-calls', '99')).toBe(true)
+    expect([claude.inputs.length, gemini.inputs.length]).toEqual([7, 0])                 // one question is in both
+    expect(await scored()).toContain('Doubtful questions: 0 in the cases, 0 in the whole span\n')
+  })
+
+  test.each(['--max-calls', 'Ctrl-C', 'a limit'])('after a stop by %s in the middle, --ask-again goes on, and loses nothing', async by => {
+    await spoiled()
+    const before = await scored()
+    const { judge } = claude
+    if (by !== '--max-calls') claude.judge = (...args) => {
+      if (claude.inputs.length === 4) {
+        if (by === 'a limit') throw new EngineError('limit')
+        interrupt()
+      }
+      return judge(...args)
+    }
+    const again = (n: number) => command('full', '--ask-again', '--max-calls', String(n))
+    expect(await again(by === '--max-calls' ? 4 : 99)).toBe(false)
+    expect(printed.at(-1)).toMatch(/^Not finished\. .*Run the same command again/)
+    expect(claude.inputs).toHaveLength(4)
+    expect(await scored()).toBe(before)
+    claude.judge = judge
+    // Another command that ends doesn't begin this one anew.
+    expect(await command('cases', '--ask-again', '--max-calls', '99')).toBe(true)
+    const cases = claude.inputs.splice(4)
+    expect(cases).toHaveLength(2)
+    expect(await again(99)).toBe(true)
+    expect([new Set(claude.inputs).size, claude.inputs.length]).toEqual([6, by === 'a limit' ? 7 : 6])
+    expect(await scored()).toBe(before)
+    // It has ended, so the next one asks them once more.
+    claude.inputs = []
+    expect(await again(99)).toBe(true)
+    expect([new Set(claude.inputs).size, claude.inputs.length]).toEqual([6, 6])
+    expect(gemini.inputs).toEqual([])
+  })
+
+  test.each([[['cases', '--ask-again']], [['score', '--ask-again']], [['find', 'ירי', '--ask-again']], [['score', '--ask-again', '--max-calls', '3']]])(
+    '%j is refused', async args => {
+      save()
+      await expect(command(...args)).rejects.toThrow(/npm run replay -- fetch/)
+      expect(enginesMade).toBe(0)
+    })
 
   test.each([[[]], [['run']], [['full', '--max-calls', '0']], [['full', '--max-calls', 'many']], [['full', '--calls', '3']], [['find']]])(
     'explains itself after %j', async args => {
