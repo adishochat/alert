@@ -24,7 +24,7 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | A call counts from its start, also when it's cut off | a service that crashes in a loop would have no cap | a few calls a day count without an answer |
 | Calls refused for the sign-in or a limit don't count | they use nothing, and would keep an engine off after it's repaired | none known |
 | Batches cover at most 10 minutes of posts | in longer ones first reports were taken for old news | a few more calls after an outage |
-| While an event is open, each engine is asked every 30 seconds, not every 60 | with 60, a second attack elsewhere took over a minute in 6 of 40 simulated runs; with 30 in none | on a big day the daily cap comes about half an hour sooner; `openEventGapSeconds` in `config/judge.json` |
+| While an event is open, each engine is asked every 30 seconds, not every 60 | with 60, a second attack elsewhere took over a minute in 6 of 40 simulated runs; with 30 in none | in a steady flow of posts the slow-down after 250 calls comes after about 2 hours, not 4, and from then on a post without a strict phrase can wait 5 minutes; on a big day the daily cap comes about half an hour sooner; `openEventGapSeconds` in `config/judge.json` |
 | Gemini may write up to 4,000 tokens, not 2,000 | a cut-off answer is lost whole | none known |
 | Posts over an hour old aren't shown to the engines | simpler; matters only for two hours after a start | less background then |
 | A dial's middle under 10 is refused | the dial would work backwards | none known |
@@ -70,6 +70,9 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 - One channel that stands still isn't noticed while others go on. The 4 hours without fresh posts begin again at each start.
 - With restarts more than once an hour, a dead source isn't reported; within a day of one another, a source's old notice stays open.
 - A notice about Resend that gets out late may describe a problem that is over.
+- After Resend is repaired, `/health` can stay bad for up to an hour. A restart checks at once.
+- If Resend refuses a send that did go out and is also slow to show it, a needless notice comes. The alert still goes out once.
+- An unsent notice in a database from before 23 Dec 2026 can keep `/health` bad. Start the trial with a new database.
 - `npm run test-alert`: when a broadcast was canceled, one line says two things; its 2-minute limit and a failed first count have no test.
 - After the clock is set back, one kind of log line may stay silent for up to 70 minutes.
 - Posts with only a picture cost a few extra requests. Some channels' "N comments" line stays at the end of a post.
