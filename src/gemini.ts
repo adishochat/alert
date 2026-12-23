@@ -6,13 +6,14 @@ import { EngineError, type CallResult, type Engine, type JudgeConfig } from './j
 import type { EngineErrorReason } from './store.ts'
 
 const REPLY_LIMIT = 1024 * 1024
-const RETRY_BEFORE_MS = 20_000
+export const RETRY_BEFORE_MS = 20_000
 const PIECES_PER_TURN = 64
 
 export function makeGemini(o: {
   url: string; config: JudgeConfig['gemini']; prompt: string; fetchImpl?: typeof fetch; clock?: Clock
+  repeatBusy?: boolean                                       // false: every call is one request
 }): Engine {
-  const { url, config, prompt, fetchImpl = fetch, clock = systemClock } = o
+  const { url, config, prompt, fetchImpl = fetch, clock = systemClock, repeatBusy = true } = o
 
   async function post(body: string, signal: AbortSignal): Promise<string> {
     const response = await fetchImpl(url, {
@@ -62,7 +63,7 @@ export function makeGemini(o: {
       })
       const attempt = () => Promise.race([post(body, ending.signal), ended])
       const text = await attempt().catch(error => {
-        const again = error instanceof EngineError && error.reason === 'busy' && clock.now() - started < RETRY_BEFORE_MS
+        const again = repeatBusy && error instanceof EngineError && error.reason === 'busy' && clock.now() - started < RETRY_BEFORE_MS
         if (again) return attempt()
         throw error
       })

@@ -36,11 +36,11 @@ type Reply = () => Response | Promise<Response>
 const never: Reply = () => new Promise<Response>(() => {})
 
 // Each call takes the next reply, and the last one repeats. `seconds` is how long each call takes.
-function gemini(replies: Reply[], o: { seconds?: number; address?: string } = {}) {
+function gemini(replies: Reply[], o: { seconds?: number; address?: string; repeatBusy?: boolean } = {}) {
   const calls: { url: string; init: RequestInit }[] = []
   let now = 1_000_000
   const engine = makeGemini({
-    url: o.address ?? url, config, prompt: 'the instructions', clock: { now: () => now },
+    url: o.address ?? url, config, prompt: 'the instructions', clock: { now: () => now }, repeatBusy: o.repeatBusy,
     fetchImpl: (async (address: string, init: RequestInit) => {
       calls.push({ url: address, init })
       now += (o.seconds ?? 0) * 1000
@@ -249,6 +249,12 @@ describe('"high demand" is tried once more, if under 20 seconds have passed', ()
 
   test.each([20, 21])('at %i seconds there is not', async seconds => {
     const made = gemini([busy, good], { seconds })
+    expect((await failure(made.ask())).reason).toBe('busy')
+    expect(made.calls).toHaveLength(1)
+  })
+
+  test('nor is there with `repeatBusy: false`', async () => {
+    const made = gemini([busy, good], { seconds: 5, repeatBusy: false })
     expect((await failure(made.ask())).reason).toBe('busy')
     expect(made.calls).toHaveLength(1)
   })

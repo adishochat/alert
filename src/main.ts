@@ -203,22 +203,26 @@ function json(res: ServerResponse, status: number, body: object): void {
 
 const inRepository = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url))
 
+// What each engine is told. The replay keeps its saved answers under it.
+export function readInstructions(): Record<EngineName, string> {
+  const prompt = (name: string) => readFileSync(inRepository(`prompts/${name}`), 'utf8').trim()
+  return { claude: prompt('judge.txt'), gemini: `${prompt('judge.txt')}\n\n${prompt('json-only.txt')}` }
+}
+
 // The engines that have what they need: an empty setting turns one off. Also makes the folders.
-export function makeEngines(settings: Settings, judge: JudgeConfig): Engine[] {
+export function makeEngines(settings: Settings, judge: JudgeConfig, { repeatBusy = true } = {}): Engine[] {
   const data = dirname(settings.dbPath)
   mkdirSync(data, { recursive: true, mode: 0o700 })
   const engines: Engine[] = []
-  const prompt = (name: string) => readFileSync(inRepository(`prompts/${name}`), 'utf8').trim()
+  const instructions = readInstructions()
   if (settings.claudeBin) {
     const workDir = join(data, 'empty')
     mkdirSync(workDir, { recursive: true, mode: 0o700 })
     chmodSync(workDir, 0o700)
-    engines.push(makeClaude({ bin: settings.claudeBin, config: judge.claude, prompt: prompt('judge.txt'), workDir }))
+    engines.push(makeClaude({ bin: settings.claudeBin, config: judge.claude, prompt: instructions.claude, workDir }))
   }
   if (settings.geminiMcpUrl) {
-    engines.push(makeGemini({
-      url: settings.geminiMcpUrl, config: judge.gemini, prompt: `${prompt('judge.txt')}\n\n${prompt('json-only.txt')}`,
-    }))
+    engines.push(makeGemini({ url: settings.geminiMcpUrl, config: judge.gemini, prompt: instructions.gemini, repeatBusy }))
   }
   return engines
 }

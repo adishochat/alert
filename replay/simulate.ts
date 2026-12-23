@@ -5,9 +5,10 @@ import { setTimeout as realSleep } from 'node:timers/promises'
 import { HOUR, MINUTE, type Clock } from '../src/clock.ts'
 import { makeQueueEmail } from '../src/email.ts'
 import type { EmailRequest } from '../src/events.ts'
-import { answerSchema, EngineError, readHits, type Engine, type JudgeConfig } from '../src/judge.ts'
+import { RETRY_BEFORE_MS } from '../src/gemini.ts'
+import { answerSchema, EngineError, readHits, type CallResult, type Engine, type JudgeConfig } from '../src/judge.ts'
 import type { Source } from '../src/sources.ts'
-import { Store, type AnswerRow, type EngineName, type Post } from '../src/store.ts'
+import { Store, type AnswerRow, type EngineErrorReason, type EngineName, type Post } from '../src/store.ts'
 import { worthJudging } from '../src/words.ts'
 import { Workers, type Timers } from '../src/workers.ts'
 import { appendRecord, readRecords, type Span } from './fetch.ts'
@@ -18,8 +19,9 @@ const SETTINGS = { claude: 'CLAUDE_BIN', gemini: 'GEMINI_MCP_URL' }
 
 // The answers
 
-// `raw` is null for an answer that couldn't be read.
-export interface Saved { raw: unknown; ms: number; tokensIn: number; tokensOut: number }
+export interface FailedTry { reason: EngineErrorReason; ms: number }
+// `raw` is null for an answer that couldn't be read. `ms` is the time of all the tries, and `failed` are those before it.
+export interface Saved { raw: unknown; ms: number; tokensIn: number; tokensOut: number; failed: FailedTry[] }
 export type Ask = (engine: EngineName, input: string) => Promise<Saved>
 
 // Why there is no answer. The run stops there.
@@ -30,7 +32,7 @@ const PAUSES_MS = [5_000, 15_000, 30_000, 60_000]            // between the trie
 const UNREADABLE_TRIES = 2
 
 // Gives the saved answer to a question, or asks the engine if a new call is allowed. Every new call counts, also one that
-// fails, and every answer is saved as soon as it's there.
+// fails, and every answer and failed try is saved as soon as it's there.
 export class Answers {
   readonly made: Record<EngineName, number> = { claude: 0, gemini: 0 }
   private o: {
@@ -39,17 +41,21 @@ export class Answers {
     elapsed?: () => number; sleep?: (ms: number) => Promise<unknown>; print?: (line: string) => void
   }
   private saved = new Map<string, Saved>()
+  private failed = new Map<string, FailedTry[]>()            // for the questions without an answer yet
   private givenUp: Partial<Record<EngineName, string>> = {}
+  private broken: { error: unknown } | undefined             // why nothing can be saved
 
   constructor(o: Answers['o']) {
     this.o = o
-    for (const { key, ...saved } of readRecords(o.path)) this.saved.set(key, saved)
+    for (const { key, engine, failedTry, ...saved } of readRecords(o.path)) {
+      if (failedTry) this.failedTries(key).push(failedTry)
+      else this.saved.set(key, saved)
+    }
   }
 
   readonly ask: Ask = async (name, input) => {
-    const key = this.keyOf(name, input)
-    const { elapsed = () => performance.now(), sleep = realSleep } = this.o
-    let unreadable = 0
+    const key = this.keyOf(name, input), failed = this.failedTries(key)
+    const { sleep = realSleep } = this.o
     for (let tries = 1; ; tries++) {
       const known = this.saved.get(key)
       if (known) return known
@@ -58,28 +64,47 @@ export class Answers {
         await sleep(PAUSES_MS[tries - 2]!)
         engine = this.engineFor(name)
       }
-      this.made[name]++
-      if ((this.made.claude + this.made.gemini) % 25 === 0)
-        this.o.print?.(`  new calls so far: claude ${this.made.claude}, gemini ${this.made.gemini}`)
-      const startedAt = elapsed()
-      const took = () => Math.max(1, Math.round(elapsed() - startedAt))
-      try {
-        const { raw, tokensIn, tokensOut } = await engine.ask(input, new AbortController().signal)
-        readHits(raw, [])                                    // throws if the workers couldn't read it
-        this.save(key, name, { raw, ms: took(), tokensIn, tokensOut })
-      } catch (error) {
-        const reason = error instanceof EngineError ? error.reason : 'other'
-        // Saved, unlike a failed call: the engine did answer, and without this the run might never get past the question.
-        if (reason === 'bad_answer' && ++unreadable === UNREADABLE_TRIES)
-          this.save(key, name, { raw: null, ms: took(), tokensIn: 0, tokensOut: 0 })
-        else if (reason === 'login' || reason === 'limit' || tries > PAUSES_MS.length)
-          this.givenUp[name] = `${NAMES[name]} can't answer now (${reason}). Run the same command again later.`
+      const tried = await this.call(engine, input)
+      const ms = failed.reduce((sum, one) => sum + one.ms, tried.ms)
+      if ('result' in tried) {
+        const { raw, tokensIn, tokensOut } = tried.result
+        this.save(key, name, { raw, ms, tokensIn, tokensOut, failed })
+        continue
       }
+      const { reason } = tried
+      // A refusal is no failed try: the engine wasn't asked, and the replay needs far more calls a day than the service.
+      const isRefused = reason === 'login' || reason === 'limit'
+      if (!isRefused) {
+        this.append({ key, engine: name, failedTry: tried })
+        failed.push(tried)
+      }
+      // Saved too: the engine did answer, and without this the run might never get past the question.
+      if (failed.filter(one => one.reason === 'bad_answer').length >= UNREADABLE_TRIES)
+        this.save(key, name, { raw: null, ms, tokensIn: 0, tokensOut: 0, failed })
+      else if (isRefused || tries > PAUSES_MS.length)
+        this.givenUp[name] = `${NAMES[name]} can't answer now (${reason}). Run the same command again later.`
+    }
+  }
+
+  private async call(engine: Engine, input: string): Promise<{ result: CallResult; ms: number } | FailedTry> {
+    const { elapsed = () => performance.now() } = this.o
+    this.made[engine.name]++
+    if ((this.made.claude + this.made.gemini) % 25 === 0)
+      this.o.print?.(`  new calls so far: claude ${this.made.claude}, gemini ${this.made.gemini}`)
+    const startedAt = elapsed()
+    const took = () => Math.max(1, Math.round(elapsed() - startedAt))
+    try {
+      const result = await engine.ask(input, new AbortController().signal)
+      readHits(result.raw, [])                               // throws if the workers couldn't read it
+      return { result, ms: took() }
+    } catch (error) {
+      return { reason: error instanceof EngineError ? error.reason : 'other', ms: took() }
     }
   }
 
   // The engine, if it may be asked.
   private engineFor(name: EngineName): Engine {
+    if (this.broken) throw this.broken.error
     const { engines, maxCalls, stopping } = this.o
     const engine = engines.find(engine => engine.name === name)
     const why = this.givenUp[name]
@@ -93,8 +118,23 @@ export class Answers {
   }
 
   private save(key: string, engine: EngineName, saved: Saved): void {
-    appendRecord(this.o.path, { key, engine, ...saved })
+    this.append({ key, engine, ...saved })
     this.saved.set(key, saved)
+  }
+
+  // What can't be saved would be asked again, so then nothing more is asked at all.
+  private append(record: object): void {
+    try {
+      appendRecord(this.o.path, record)
+    } catch (error) {
+      this.broken = { error }
+      throw error
+    }
+  }
+
+  private failedTries(key: string): FailedTry[] {
+    if (!this.failed.has(key)) this.failed.set(key, [])
+    return this.failed.get(key)!
   }
 
   // Everything that can change the answer. The dials aren't in it.
@@ -103,6 +143,18 @@ export class Answers {
     return createHash('sha256')
       .update(JSON.stringify([name, model, effort, this.o.instructions[name], answerSchema, input])).digest('hex')
   }
+}
+
+// Whether the service would have had this answer too. It asks at most twice, and its Gemini repeats a busy request once.
+function isInTime(name: EngineName, failed: FailedTry[]): boolean {
+  let tries = 0
+  for (let call = 1; call <= 2; call++) {
+    const first = failed[tries]
+    if (name === 'gemini' && first?.reason === 'busy' && first.ms < RETRY_BEFORE_MS) tries++
+    if (tries >= failed.length) return true
+    tries++
+  }
+  return false
 }
 
 // Time
@@ -174,15 +226,20 @@ class SimulatedTime implements Clock, Timers {
 
 // The run
 
-export const READ_MS = 500                                   // about what a channel's page takes
+// About what a channel's page takes. Not a round number: with 500, a read could end just when a wait that began at
+// another read is over, and which of the two comes first would be chance.
+export const READ_MS = 617
 
 export interface Sent extends EmailRequest { at: number; report: AnswerRow | undefined }   // report: the answer that sent it
+// An answer that the service couldn't have used, or not all of it, or that it wouldn't have had. `at`: when the question
+// was asked, or for dropped entries when the answer came.
+export interface Problem { kind: 'unreadable' | 'dropped' | 'late'; at: number }
 export interface Run {
   span: Span
   emails: Sent[]
   answers: { row: AnswerRow; post: Post; seenAt: number }[]
   asked: Record<EngineName, number>                          // how often each engine was asked, saved answers included
-  unreadable: number                                         // questions whose answer couldn't be read
+  problems: Problem[]
   stopped: { at: number; why: string } | null
 }
 
@@ -206,19 +263,24 @@ export async function simulate(o: {
   const time = new SimulatedTime(span.from), store = new Store(':memory:')
   const queue = makeQueueEmail(store, sources, time)
   const emails: Omit<Sent, 'report'>[] = []
-  const asked = { claude: 0, gemini: 0 }, unreadable = new Set<Saved>()
+  const asked = { claude: 0, gemini: 0 }
+  const dropped: Problem[] = [], doubtful = new Map<Saved, Problem>()
   let stopped: Run['stopped'] = null
   let fault: { error: unknown } | undefined
 
-  // Answers after the time the real call took.
+  // Answers after the time that all the real tries took.
   const engine = (name: EngineName): Engine => ({
     name,
     ask: (input, signal) => new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(new EngineError('other', 'the call was aborted')))
       asked[name]++
+      const at = time.now()
       time.hold(ask(name, input).then(saved => {
-        if (saved.raw === null) unreadable.add(saved)
-        time.setTimeout(() => resolve(saved), saved.ms)
+        const isUnreadable = saved.raw === null
+        if (!doubtful.has(saved) && (isUnreadable || !isInTime(name, saved.failed)))
+          doubtful.set(saved, { kind: isUnreadable ? 'unreadable' : 'late', at })
+        // The workers ask again about an answer they can't read, so each time takes one try.
+        time.setTimeout(() => resolve(saved), isUnreadable ? saved.failed.at(-1)!.ms : saved.ms)
       }, error => {
         if (error instanceof NoAnswer) stopped ??= { at: time.now(), why: error.message }
         else fault ??= { error }
@@ -226,8 +288,12 @@ export async function simulate(o: {
     }),
   })
 
+  // Each try has ended in time. Several together may take longer than the workers wait for one.
+  const patient: JudgeConfig = {
+    ...config, claude: { ...config.claude, timeoutSeconds: Infinity }, gemini: { ...config.gemini, timeoutSeconds: Infinity },
+  }
   const workers = new Workers({
-    store, clock: time, timers: time, config, engines: ENGINES.map(engine), onCapReached: () => {},
+    store, clock: time, timers: time, config: patient, engines: ENGINES.map(engine), onCapReached: () => {},
     memory: {
       store, now: () => time.now(), onCap: () => {},
       queueEmail: request => {
@@ -236,7 +302,10 @@ export async function simulate(o: {
       },
     },
     // The live service goes on after a fault. A result with one in it would be worth nothing.
-    log: (_, { error } = {}) => { if (error && !(error instanceof EngineError)) fault ??= { error } },
+    log: (event, { error } = {}) => {
+      if (event === 'answer entries dropped') dropped.push({ kind: 'dropped', at: time.now() })
+      if (error && !(error instanceof EngineError)) fault ??= { error }
+    },
   })
 
   // The same as the live reader's rows.
@@ -282,13 +351,13 @@ export async function simulate(o: {
   const reportOf = (email: Omit<Sent, 'report'>) => answers.find(({ row, post }) =>
     row.outcome === 'email' && row.eventId === email.eventId && row.answeredAt === email.at && samePost(post, email.post))?.row
   return {
-    span, emails: emails.map(email => ({ ...email, report: reportOf(email) })), answers, asked, unreadable: unreadable.size, stopped,
+    span, emails: emails.map(email => ({ ...email, report: reportOf(email) })), answers, asked,
+    problems: [...doubtful.values(), ...dropped], stopped,
   }
 }
 
 // When each post is first seen. The live reader starts its sources a second apart, and each waits its interval from the
-// end of one read to the start of the next. If the reads were exactly 15 seconds apart, the workers' waits of a minute,
-// which mostly start at a read, would end at the same moment as another, and take its posts along.
+// end of one read to the start of the next.
 function readsOf(posts: Post[], sources: Source[], start: number, groupMinutes?: number): { at: number; posts: Post[] }[] {
   const reads = new Map<number, Post[]>()
   for (const post of posts.toSorted((a, b) => a.at - b.at)) {

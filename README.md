@@ -121,7 +121,7 @@ email, how fast, and which harmless posts would have sent one by mistake. It can
 **It has no results yet**, so treat the dials as untested.
 
 ```sh
-npm run replay -- fetch                    # downloads the past posts, about 15 minutes; stops and goes on where it was
+npm run replay -- fetch                    # downloads the past posts, about 20 minutes; stops and goes on where it was
 npm run replay -- cases --max-calls 300    # the past events and false alarms in replay/cases.json
 npm run replay -- full --max-calls 300     # every post from 1 Nov to 22 Dec 2026; run it again to go on
 npm run replay -- score                    # what passed and what didn't, without any call
@@ -129,9 +129,17 @@ npm run replay -- find "some words"        # searches the downloaded posts
 ```
 
 `cases` and `full` ask your engines, with the same sign-in and free limits as the service. `--max-calls` is the most new
-calls for each engine. Without it nothing is asked. Every answer is saved, so no question is asked twice.
+calls for each engine, failed ones included. Without it nothing is asked. Every answer is saved, so no question is asked
+twice.
 Run one of them at a time: two would ask the same questions twice.
 The posts and answers stay in `replay/data/`, which git ignores.
+
+`score` gives each case one of three results:
+
+- **pass**: a real event sent its first email about one of the posts listed for it, or a harmless one sent none.
+- **fail**: it didn't. An email about something else is a fail too.
+- **not proven**: it would be a pass, but it hangs on an answer that couldn't be read, had entries dropped, or came only
+  after more tries than the service makes (*late*). That isn't enough: the replay is passed when every case passes.
 
 ## Development
 

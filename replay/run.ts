@@ -1,20 +1,19 @@
 // The replay's commands: the service's own judging, run over past posts. No command can send mail, and only `cases` and
 // `full` can ask an engine, never more often than --max-calls allows.
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { HOUR, hhmm, MINUTE, systemClock, type Clock } from '../src/clock.ts'
+import { HOUR, hhmm, systemClock, type Clock } from '../src/clock.ts'
 import { oneLine, readJudgeConfig, type Engine, type JudgeConfig } from '../src/judge.ts'
-import { makeEngines } from '../src/main.ts'
+import { makeEngines, readInstructions } from '../src/main.ts'
 import { fetchText, type FetchText } from '../src/reader.ts'
-import { readSettings } from '../src/settings.ts'
+import { readSettings, type Settings } from '../src/settings.ts'
 import { readSources, type Source } from '../src/sources.ts'
 import type { EngineName } from '../src/store.ts'
 import { worthJudging } from '../src/words.ts'
 import { Archive, download, type Span } from './fetch.ts'
-import { moment, readCases, scoreText, SETS, type Cases, type Result, type Runs } from './score.ts'
+import { moment, readCases, scoreText, SETS, where, type Cases, type Result, type Runs } from './score.ts'
 import { Answers, onlyEngine, simulate, unpaced, type Ask, type Run } from './simulate.ts'
 
 const USAGE = `Use one of:
@@ -103,13 +102,13 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
     print(`${posts.length} posts, ${posts.filter(post => worthJudging(post.text)).length} of them worth judging (${counts.join(', ')})`)
     for (const { name, first } of cases) {
       if (!first) continue
-      const there = archive.posts(first)
-      print(`${name}: ${there.length} posts from ${hhmm(first.from)} to ${hhmm(first.to - MINUTE)}${
-        there.length ? `: ${there.map(post => `${hhmm(post.at)} ${post.source}/${post.id}`).join(', ')}` : ', so this case can only fail'}`)
+      const there = archive.posts(first).filter(post => first.posts.includes(where(post)))
+      print(`${name}: ${there.length} of its ${first.posts.length} posts are there${
+        there.length ? `: ${there.map(post => `${hhmm(post.at)} ${where(post)}`).join(', ')}` : ', so this case can only fail'}`)
     }
 
     const count = async (windows: Span[], isFull: boolean) => {
-      const quiet: Ask = async name => ({ raw: { hits: [] }, ms: USUAL_MS[name], tokensIn: 0, tokensOut: 0 })
+      const quiet: Ask = async name => ({ raw: { hits: [] }, ms: USUAL_MS[name], tokensIn: 0, tokensOut: 0, failed: [] })
       const results = []
       for (const window of windows) results.push(await runSets(window, isFull, quiet))
       const runs = results.filter((result): result is Runs => !Array.isArray(result))
@@ -175,19 +174,30 @@ function readArgs(args: string[]): { command: Command; names: string[]; maxCalls
   return { command, names, maxCalls: Number(limit ?? 0) }
 }
 
+// The replay makes and counts its own tries, so here one call is one request.
+export const replayEngines = (settings: Settings, config: JudgeConfig): Engine[] =>
+  makeEngines(settings, config, { repeatBusy: false })
+
+// npm's shell can pass one Ctrl-C on twice, so a second one counts only after a second. Then it ends the program.
+export function onInterrupt(run: () => void): void {
+  let first: number | undefined
+  process.on('SIGINT', () => {
+    if (first === undefined) {
+      first = performance.now()
+      run()
+    } else if (performance.now() - first >= 1000) process.exit(130)
+  })
+}
+
 async function main(): Promise<void> {
   const inRepository = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url))
-  const prompt = (name: string) => readFileSync(inRepository(`prompts/${name}`), 'utf8').trim()
   try {
     const config = readJudgeConfig(inRepository('config/judge.json'))
     const isDone = await replay(process.argv.slice(2), {
       dir: inRepository('replay/data'), config, cases: readCases(inRepository('replay/cases.json')),
       // The others keep no history.
       sources: readSources(inRepository('config/sources.json')).filter(source => source.kind === 'telegram'),
-      // As `makeEngines` puts them together.
-      instructions: { claude: prompt('judge.txt'), gemini: `${prompt('judge.txt')}\n\n${prompt('json-only.txt')}` },
-      makeEngines: () => makeEngines(readSettings(process.env), config),
-      onInterrupt: run => { process.once('SIGINT', run) },
+      instructions: readInstructions(), makeEngines: () => replayEngines(readSettings(process.env), config), onInterrupt,
       fetchText, clock: systemClock, sleep: ms => sleep(ms), print: line => console.log(line),
     })
     if (!isDone) process.exitCode = 1

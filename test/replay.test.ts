@@ -1,20 +1,24 @@
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { Archive, download, type Span } from '../replay/fetch.ts'
-import { replay } from '../replay/run.ts'
+import { Archive, download, readRecords, type Span } from '../replay/fetch.ts'
+import { replay, replayEngines } from '../replay/run.ts'
 import {
-  eventsWithEmail, israelTime, middleFor, quietSames, readCases, silencedNews, suggestMiddle, twoFirstEmails, verdict,
-  type Case, type Cases,
+  eventsWithEmail, israelTime, middleFor, quietSames, readCases, scoreText, silencedNews, suggestMiddle, twoFirstEmails,
+  verdict, type Case, type Cases,
 } from '../replay/score.ts'
 import { Answers, onlyEngine, READ_MS, simulate, unpaced, type Run } from '../replay/simulate.ts'
 import { HOUR, hhmm, MINUTE, systemClock } from '../src/clock.ts'
 import { makeQueueEmail } from '../src/email.ts'
 import { escapeHtml } from '../src/html.ts'
 import { EngineError, type CallResult, type Engine, type JudgeConfig } from '../src/judge.ts'
+import { readInstructions } from '../src/main.ts'
 import { Reader } from '../src/reader.ts'
+import { readSettings } from '../src/settings.ts'
 import type { Source } from '../src/sources.ts'
 import { Store, type EngineName, type Post } from '../src/store.ts'
 import { Workers } from '../src/workers.ts'
@@ -26,6 +30,7 @@ let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'replay-')) })
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -258,17 +263,26 @@ describe('simulated time', () => {
     const [a, c, late] = [add('ירי א', 0.25, 'a'), add('ירי ג', 0.25, 'c'), add('ירי א', 0.3, 'a')]
     const { answers: rows } = await run(upTo(60))
     const seenAt = (post: Post) => (rows.find(answer => answer.post.id === post.id)!.seenAt - FROM) / SECOND
-    expect([a!, c!, late!].map(seenAt)).toEqual([16, 18, 31.5])
+    const page = READ_MS / SECOND
+    expect([a!, c!, late!].map(seenAt)).toEqual([15 + 2 * page, 17 + 2 * page, 30 + 3 * page])
+  })
+
+  test('no read ends at the moment when a wait that began at another read is over', () => {
+    // Every wait of the workers is a multiple of 5 seconds, and the sources begin a second apart.
+    for (let reads = 1; reads <= 240; reads++)
+      for (let apart = -7; apart <= 7; apart++)
+        expect((reads * (15 * SECOND + READ_MS) + apart * SECOND) % (5 * SECOND)).not.toBe(0)
   })
 
   // Quiet times, bursts, posts that fail the word check, a slow engine, answers that can't be read, and every kind of
   // email.
-  const kinds = new Set<string>()
-  test.each([3, 8, 24])('gives the answers and emails of the live reader and workers, at the same times (%d)', async start => {
+  const STARTS = [64, 81]                                 // together they have every kind of email
+  function busyTimes(start: number): void {
+    posts = []
     const reports = ['ירי ליד הגבול', 'מזג האוויר', 'פיגוע בצפון', 'הודעת דובר', 'פצוע מירי', 'חשש לחדירת מחבלים', 'הוסר החשש']
     let seed = start
     const random = () => (seed = seed * 48271 % 2147483647) / 2147483647
-    for (let at = 1; at < 75; at += random() < 0.3 ? random() * 12 : random() * 1.5)
+    for (let at = 1; at < 74.9; at += random() < 0.3 ? random() * 12 : random() * 1.5)
       add(`${reports[Math.floor(random() * reports.length)]} ${posts.length}`, at, 'abc'[Math.floor(random() * 3)])
     const judge = (name: EngineName) => (text: string, id: number, input: Asked) => {
       const event = input.open_events.at(-1)?.event ?? null
@@ -280,6 +294,10 @@ describe('simulated time', () => {
     }
     claude = new FakeEngine('claude', judge('claude'), 4137)
     gemini = new FakeEngine('gemini', judge('gemini'), 38_211)
+  }
+
+  test.each(STARTS)('gives the answers and emails of the live reader and workers, at the same times (%d)', async start => {
+    busyTimes(start)
     const simulated = await run(upTo(75))
 
     // The live parts, on vitest's timers. Their page always holds an old post, because an empty page is an error.
@@ -321,12 +339,16 @@ describe('simulated time', () => {
     expect(simulated.emails.map(plain)).toEqual(emails.map(plain))
     expect(simulated.answers).toEqual(store.answersBetween(FROM, Infinity))
     expect(simulated.answers.length).toBeGreaterThan(25)
-    for (const { kind, by } of emails) kinds.add(kind).add(by.join('+'))
   }, 30_000)
 
-  test('those runs had every kind of email', () => {
+  test('those runs have every kind of email', async () => {
+    const kinds = new Set<string>()
+    for (const start of STARTS) {
+      busyTimes(start)
+      for (const { kind, by } of (await run(upTo(75))).emails) kinds.add(kind).add(by.join('+'))
+    }
     expect([...kinds]).toEqual(expect.arrayContaining(['first', 'bigger', 'cleared', 'claude', 'gemini', 'words', 'claude+gemini']))
-  })
+  }, 30_000)
 
   test('the hour before the span is background: not asked about, and no alert', async () => {
     add('חדירת מחבלים לפני החלון', -20)
@@ -432,8 +454,107 @@ describe('calls', () => {
     expect(stopped).toBeNull()
     expect(given.made).toEqual({ claude: 3, gemini: 0 })
     expect(slept).toEqual([5 * SECOND, 15 * SECOND])
-    // The time of the call that worked.
-    expect(rows).toMatchObject([{ row: { askedAt: seen(5), answeredAt: seen(5) + 4 * SECOND } }])
+    // The time of all three calls together.
+    expect(rows).toMatchObject([{ row: { askedAt: seen(5), answeredAt: seen(5) + 12 * SECOND } }])
+    const [answer] = readRecords(join(dir, 'answers.jsonl')).filter(record => record.raw)
+    expect(answer).toMatchObject({ ms: 12 * SECOND, failed: [{ reason: 'busy', ms: 4 * SECOND }, { reason: 'busy', ms: 4 * SECOND }] })
+  })
+
+  // How often an engine fails before it answers, whether the service would have had that answer, and how long it took.
+  const late = [
+    ['claude', ['timeout'], 0], ['claude', ['busy', 'timeout'], 1], ['claude', ['timeout', 'timeout', 'timeout', 'timeout'], 1],
+    // Live, each of Gemini's two calls repeats a busy request once.
+    ['gemini', ['busy', 'busy', 'busy'], 0], ['gemini', ['busy', 'busy', 'busy', 'busy'], 1],
+    ['gemini', ['timeout', 'busy'], 0], ['gemini', ['timeout', 'timeout'], 1],
+  ] as const
+  test.each(late)('%s that fails with %j has %d late answers', async (name, failures, count) => {
+    add('פיגוע', 5)
+    const engine = { claude, gemini }[name]
+    engine.ms = 19 * SECOND
+    const left: ('busy' | 'timeout')[] = [...failures]
+    engine.judge = (text, id) => {
+      const reason = left.shift()
+      if (reason) throw new EngineError(reason)
+      return attack(text, id)
+    }
+    const only = onlyEngine(name, CONFIG)
+    const first = await run(upTo(60), answers(), only)
+    expect(first.problems).toEqual(count ? [{ kind: 'late', at: seen(5) }] : [])
+    expect(first.answers.at(-1)!.row).toMatchObject({ by: name, answeredAt: seen(5) + (failures.length + 1) * 19 * SECOND })
+    expect((await run(upTo(60), answers(0), only)).problems).toEqual(first.problems)    // from the saved answers
+  })
+
+  test('a busy Gemini request that took 20 seconds is not repeated live, so two of them make the answer late', async () => {
+    add('ירי', 5)
+    gemini.ms = 20 * SECOND
+    let failures = 2
+    gemini.judge = () => { if (failures-- > 0) throw new EngineError('busy') }
+    expect((await run(upTo(60), answers(), onlyEngine('gemini', CONFIG))).problems).toHaveLength(1)
+  })
+
+  test('failed tries of an earlier run count too', async () => {
+    add('ירי', 5)
+    claude.judge = () => { throw new EngineError('timeout') }
+    const only = onlyEngine('claude', CONFIG)
+    for (let i = 0; i < 2; i++) expect((await run(upTo(60), answers(1), only)).stopped).not.toBeNull()
+    claude.judge = () => undefined
+    const last = await run(upTo(60), answers(1), only)
+    expect(last).toMatchObject({ stopped: null, problems: [{ kind: 'late' }] })
+    expect(last.answers[0]!.row.answeredAt).toBe(seen(5) + 12 * SECOND)
+  })
+
+  test('a refusal for the sign-in or a limit is no try: it asked nothing', async () => {
+    add('ירי', 5)
+    const only = onlyEngine('claude', CONFIG)
+    for (const reason of ['login', 'limit', 'limit'] as const) {
+      claude.judge = () => { throw new EngineError(reason) }
+      expect((await run(upTo(60), answers(), only)).stopped?.why).toContain(reason)
+    }
+    claude.judge = () => undefined
+    expect(await run(upTo(60), answers(), only)).toMatchObject({ stopped: null, problems: [] })
+  })
+
+  // 6. The folder of the answers is a file here.
+  test('an answer that can not be saved ends the run with the real error, and nothing is asked again', async () => {
+    add('ירי', 5)
+    add('ירי', 30)
+    writeFileSync(join(dir, 'file'), '')
+    gemini.ms = 9 * SECOND
+    gemini.judge = () => { throw new EngineError('busy') }
+    const given = answers(Infinity, { path: join(dir, 'file', 'answers.jsonl') })
+    await expect(run(upTo(60), given)).rejects.toThrow(/ENOTDIR|EEXIST/)
+    await expect(run(upTo(60), given)).rejects.toThrow(/ENOTDIR|EEXIST/)
+    expect(given.made).toEqual({ claude: 1, gemini: 1 })
+  })
+
+  // 4. Google is always busy.
+  test('one counted Gemini call is one request', async () => {
+    add('ירי', 5)
+    let requests = 0
+    vi.stubGlobal('fetch', async () => {
+      requests++
+      return new Response('{}', { status: 503 })
+    })
+    const settings = readSettings({ CLAUDE_BIN: '', GEMINI_MCP_URL: 'https://mcp.example.com/x', ALERT_DB: join(dir, 'data', 'x.db') })
+    const given = answers(3, { engines: replayEngines(settings, CONFIG) })
+    expect((await run(upTo(60), given, onlyEngine('gemini', CONFIG))).stopped?.why).toContain('made its 3 new calls')
+    expect(requests).toBe(3)
+  })
+
+  // 8
+  test('the engines are told what the saved answers are kept under', async () => {
+    let body: any
+    vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body))
+      return new Response('{}', { status: 503 })
+    })
+    const settings = readSettings({ CLAUDE_BIN: '', GEMINI_MCP_URL: 'https://mcp.example.com/x', ALERT_DB: join(dir, 'data', 'x.db') })
+    const [engine] = replayEngines(settings, CONFIG)
+    await expect(engine!.ask('{}', new AbortController().signal)).rejects.toThrow()
+    const { claude, gemini } = readInstructions()
+    expect(body.params.arguments.system_instruction).toBe(gemini)
+    expect(gemini.startsWith(`${claude}\n\n`)).toBe(true)
+    expect(gemini.length).toBeGreaterThan(claude.length + 50)
   })
 
   test('failed calls never go past the limit, and an engine that goes on failing ends the run', async () => {
@@ -468,7 +589,9 @@ describe('calls', () => {
     const first = await run(upTo(60), answers(), onlyEngine('claude', CONFIG))
     expect(sent(first)).toEqual([['first', 'פיגוע', 'claude']])
     expect(claude.inputs).toHaveLength(3)
-    expect((await run(upTo(60), answers(0), onlyEngine('claude', CONFIG)))).toMatchObject({ stopped: null, unreadable: 1 })
+    expect((await run(upTo(60), answers(0), onlyEngine('claude', CONFIG)))).toMatchObject({
+      stopped: null, problems: [{ kind: 'unreadable', at: seen(5) }],
+    })
   })
 })
 
@@ -476,24 +599,98 @@ describe('calls', () => {
 
 describe('score', () => {
   const window = upTo(60)
-  const mustSend: Case = { name: 'x', window, first: { from: minute(10), to: minute(15) } }
+  const send = (...posts: string[]): Case => ({ name: 'x', window, first: { from: minute(10), to: minute(15), posts } })
   const mustNot: Case = { name: 'y', window }
   const alone = onlyEngine('claude', CONFIG)
 
-  test.each([[9.9, 'fail'], [10, 'pass'], [14.9, 'pass'], [15, 'fail']])(
-    'an email on the first or the next related post passes; a later or earlier one fails (minute %d: %s)', async (at, result) => {
-      add('ירי', 3)
-      add('פיגוע', at)
-      expect(verdict(mustSend, await run(window, answers(), alone))).toBe(result)
-      expect(result).toBe(verdict(mustSend, { ...await run(window, answers(), alone), stopped: { at: 0, why: '' } }))
+  // The event's posts are numbers 2 and 4.
+  test.each([[1, 'fail'], [2, 'pass'], [3, 'fail'], [4, 'pass'], [5, 'fail']])(
+    'an email on the first or the next related post passes; one about anything else fails (post %d: %s)', async (about, result) => {
+      for (const at of [9, 10, 12, 14, 16]) add(`ירי ${at}`, at)
+      const { text } = posts[about - 1]!
+      claude.judge = (one, id) => one === text ? hit(id) : undefined
+      const found = await run(window, answers(), alone)
+      expect(sent(found)).toEqual([['first', text, 'claude']])
+      expect(verdict(send('a/2', 'a/4'), found)).toBe(result)
+      expect(verdict(send('a/2', 'a/4'), { ...found, stopped: { at: 0, why: '' } })).toBe(result)
     })
+
+  test('the first email decides, also when a later one is about the event', async () => {
+    add('פיגוע בקולומביה', 11)
+    const event = add('פיגוע', 12)
+    claude.judge = (text, id) => hit(id, { area: text === event.text ? 'north' : 'center' })
+    const found = await run(window, answers(), alone)
+    expect(sent(found)).toHaveLength(2)
+    expect(verdict(send(`a/${event.id}`), found)).toBe('fail')
+    const result = { both: found, claude: found, gemini: found }
+    expect(scoreText({ cases: [{ of: send(`a/${event.id}`), result }], full: [], toPrint: [], config: CONFIG }))
+      .toContain('claude  FAIL        the first email is about something else\n')
+  })
+
+  // The answers that the service wouldn't have had, or that nobody could read.
+  const unread = (when: string) => function (this: FakeEngine, input: string): CallResult {
+    const result = FakeEngine.prototype.answer.call(this, input)
+    return JSON.parse(input).posts.some((post: { text: string }) => post.text === when) ? { ...result, raw: 'nonsense' } : result
+  }
+  const dropping = (when: string) => (text: string, id: number) => text === when ? hit(id, { sure: 0 }) : attack(text, id)
+  const slow = (when: string) => {
+    let failures = 2
+    return (text: string, id: number) => {
+      if (text === when && failures-- > 0) throw new EngineError('timeout')
+      return attack(text, id)
+    }
+  }
+  test.each([
+    ['unreadable', () => { claude.answer = unread('ירי') }],
+    ['dropped', () => { claude.judge = dropping('ירי') }],
+    ['late', () => { claude.judge = slow('ירי') }],
+  ] as const)('a result that hangs on an answer that was %s is not proven, and a fail stays a fail', async (kind, spoil) => {
+    const nothing = send('a/9')
+    add('ירי', 5)
+    spoil()
+    const quiet = await run(window, answers(), alone)
+    expect(quiet.problems.map(problem => problem.kind)).toEqual([kind])
+    expect([verdict(mustNot, quiet), verdict(nothing, quiet)]).toEqual(['not proven', 'fail'])
+    // With an alert after it, and then with one before it.
+    const event = add('פיגוע', 20)
+    spoil()
+    const after = await run(window, answers(Infinity, { path: join(dir, 'after.jsonl') }), alone)
+    expect(sent(after)).toHaveLength(1)
+    expect([verdict(send(`a/${event.id}`), after), verdict(mustNot, after), verdict(nothing, after)]).toEqual(['not proven', 'fail', 'fail'])
+    posts[0]!.at = minute(40)
+    spoil()
+    const before = await run(window, answers(Infinity, { path: join(dir, 'before.jsonl') }), alone)
+    expect(before.problems).toHaveLength(1)
+    expect([verdict(send(`a/${event.id}`), before), verdict(mustNot, before)]).toEqual(['pass', 'fail'])
+  })
+
+  test('the totals say what was not proven, and which answers and emails to doubt', async () => {
+    add('ירי', 5)
+    claude.answer = unread('ירי')
+    gemini.judge = dropping('ירי')
+    const quiet = await run(window, answers())
+    posts = []
+    add('חדירת מחבלים', 5)
+    const words = await run(window, answers(Infinity, { engines: [] }), { ...onlyEngine('claude', alone), claude: { ...CONFIG.claude, dial: 0 } })
+    const together: Run = { ...words, emails: words.emails.map(email => ({ ...email, by: ['claude', 'words'] })) }
+    const three = (run: Run) => ({ both: run, claude: run, gemini: run })
+    const told = scoreText({
+      cases: [{ of: mustNot, result: three(quiet) }, { of: { ...mustNot, name: 'z' }, result: three(words) }, { of: send('a/1'), result: three(together) }],
+      full: three(quiet), toPrint: [mustNot], config: CONFIG,
+    })
+    expect(told).toContain('both: 1 of 1 must-send pass, 0 fail, 0 not proven; 0 of 2 must-not pass, 1 fail, 1 not proven; '
+      + 'answers: 1 unreadable, 1 with dropped entries, 0 late; emails from words alone: 1\n')
+    expect(told).toContain('both    NOT PROVEN  no email; answers: 1 unreadable, 1 with dropped entries, 0 late\n')
+    expect(told).toContain('both: 0 events with an email, at most 30 pass: not proven; answers: 1 unreadable, 1 with dropped entries, 0 late')
+    expect(told).toContain('y (full, both): no email, and not listed by any engine; answers: 1 unreadable, 1 with dropped entries, 0 late\n')
+  })
 
   test('no email fails a must-send, and passes a must-not', async () => {
     add('ירי', 12)
     const quiet = await run(window)
-    expect([verdict(mustSend, quiet), verdict(mustNot, quiet)]).toEqual(['fail', 'pass'])
+    expect([verdict(send('a/1'), quiet), verdict(mustNot, quiet)]).toEqual(['fail', 'pass'])
     const half = { ...quiet, stopped: { at: minute(12), why: '' } }
-    expect([verdict(mustSend, half), verdict(mustNot, half)]).toEqual(['unfinished', 'unfinished'])
+    expect([verdict(send('a/1'), half), verdict(mustNot, half)]).toEqual(['unfinished', 'unfinished'])
   })
 
   test('any email in a must-not window fails it, whatever it is about', async () => {
@@ -545,23 +742,33 @@ describe('score', () => {
     expect(suggestMiddle([], [35])).toBeNull()
   })
 
-  test('takes the scores from what each engine said alone, and leaves out what is not finished', async () => {
-    add('פיגוע מוקדם', 5)
+  test('takes the scores from what each engine said alone, and leaves out what is not finished or not proven', async () => {
+    add('פיגוע בקולומביה', 11)
     add('פיגוע', 12)
-    add('פיגוע ב', 14)
+    add('פיגוע ב', 13)
+    add('פיגוע בעזה', 14)
     const sures: Record<string, object> = {
-      'פיגוע מוקדם': { sure: 30 }, 'פיגוע': { sure: 55 }, 'פיגוע ב': { sure: 80, when: 'unclear' },
+      'פיגוע בקולומביה': { sure: 30 }, 'פיגוע': { sure: 55 }, 'פיגוע ב': { sure: 80, when: 'unclear' }, 'פיגוע בעזה': { sure: 70 },
     }
     claude.judge = (text, id) => hit(id, sures[text])
-    const send = await run(window, answers(), alone)
+    const found = await run(window, answers(), alone)
     posts = []
     add('פיגוע ישן', 20)
     claude.judge = (_, id) => hit(id, { sure: 35 })
     const not = await run(window, answers(), alone)
-    const stopped = { ...send, stopped: { at: 0, why: '' } }
-    expect(middleFor([{ of: mustSend, run: send }, { of: mustNot, run: not }, { of: { name: 'z', window }, run: stopped }])).toEqual({
-      mustSend: [{ name: 'x', sure: 55 }], mustNot: [{ name: 'x before 14:10', sure: 30 }, { name: 'y', sure: 35 }], suggested: 45,
-    })
+    const event = send('a/2', 'a/3')
+    const stopped = { ...found, stopped: { at: 0, why: '' } }
+    const doubtful = { ...not, problems: [{ kind: 'unreadable' as const, at: minute(1) }] }
+    const both = [{ of: event, run: found }, { of: mustNot, run: not }]
+    const middle = {
+      // What comes after the event's own report can't be the first email.
+      mustSend: [{ name: 'x', sure: 55 }], mustNot: [{ name: 'x, something else', sure: 30 }, { name: 'y', sure: 35 }], suggested: 45, cases: 2,
+    }
+    expect(middleFor([...both, { of: { name: 'z', window }, run: stopped }, { of: { name: 'v', window }, run: doubtful }])).toEqual(middle)
+    // An engine that nobody could read has no score, not a 0.
+    expect(middleFor([{ of: mustNot, run: doubtful }])).toEqual({ mustSend: [], mustNot: [], suggested: null, cases: 0 })
+    // A fail counts, whatever its answers were like.
+    expect(middleFor([{ of: send('b/7'), run: { ...found, problems: doubtful.problems } }]).mustSend).toEqual([{ name: 'x', sure: 0 }])
   })
 
   // What the event memory's reviews left to the replay.
@@ -635,8 +842,26 @@ describe('cases', () => {
       ['oct7', 'jordan', 'hebron', 'tekoa', 'golan', 'syria', 'qalqilya', 'mitzpe-dani'])
     expect(cases.filter(one => !one.first)).toHaveLength(13)
     expect([full.from, full.to].map(at => new Date(at).toISOString())).toEqual(['2026-10-31T22:00:00.000Z', '2026-12-22T22:00:00.000Z'])
-    // 07:05 means the whole minute.
-    expect(cases[0]!.first).toEqual({ from: Date.parse('2023-10-07T04:03:00Z'), to: Date.parse('2023-10-07T04:06:00Z') })
+  })
+
+  test('the file has these times and posts for what must send', () => {
+    const { cases } = readCases(CASES)
+    // `to` is the end of the last minute.
+    const listed = cases.flatMap(({ name, first }) => first ? [[name, new Date(first.from).toISOString().slice(0, 16),
+      new Date(first.to - 1).toISOString().slice(0, 16), first.posts.join(' ')]] : [])
+    expect(listed).toEqual([
+      ['oct7', '2023-10-07T04:03', '2023-10-07T04:05', 'hallelbittonrosen/2563 hallelbittonrosen/2564'],
+      ['jordan', '2024-10-18T08:04', '2024-10-18T08:07',
+        'hallelbittonrosen/8467 hallelbittonrosen/8468 lelotsenzura/46399 lelotsenzura/46401 lelotsenzura/46403'],
+      ['hebron', '2026-10-23T04:18', '2026-10-23T04:24', 'newsil/53737 lelotsenzura/94750'],
+      ['tekoa', '2026-11-30T15:23', '2026-11-30T15:26', 'lelotsenzura/95170 moriahdoron/35151 israel1/23126 N12chat/237733 '
+        + 'israel1/23127 ynetalerts/79155 N12chat/237734 moriahdoron/35152'],
+      ['golan', '2026-12-04T11:49', '2026-12-04T11:52', 'moriahdoron/35275 N12chat/238553 lelotsenzura/95210'],
+      ['syria', '2026-12-09T19:42', '2026-12-09T20:27', 'israel1/23323 lelotsenzura/95294 israel1/23324 newsil/55222 '
+        + 'ynetalerts/79881 lelotsenzura/95295 israel1/23326'],
+      ['qalqilya', '2026-12-15T15:25', '2026-12-15T15:46', 'hallelbittonrosen/12076 moriahdoron/35686'],
+      ['mitzpe-dani', '2026-12-20T17:42', '2026-12-20T17:44', 'hallelbittonrosen/12102 lelotsenzura/95426'],
+    ])
   })
 })
 
@@ -651,7 +876,7 @@ describe('the command', () => {
     enginesMade = 0
     cases = {
       full: { from: minute(-1440), to: minute(1440) }, toPrint: [],
-      cases: [{ name: 'golan', window, first: { from: minute(5), to: minute(10) } }, { name: 'drill', window: { from: minute(120), to: minute(180) } }],
+      cases: [{ name: 'golan', window, first: { from: minute(5), to: minute(10), posts: ['a/1'] } }, { name: 'drill', window: { from: minute(120), to: minute(180) } }],
     }
     add('פיגוע', 6)
     add('ירי', 130, 'b')
@@ -677,12 +902,12 @@ describe('the command', () => {
     expect(text()).toMatch(/drill: MISSING.*a, b, c/)
     printed = []
     await command('score')
-    expect(text()).toContain('both: 0 of 1 must-send pass, 1 missing; 0 of 1 must-not pass, 1 missing')
+    expect(text()).toContain('both: 0 of 1 must-send pass, 0 fail, 0 not proven, 1 missing; 0 of 1 must-not pass, 0 fail, 0 not proven, 1 missing; ')
     cases.cases[1]!.window = { from: minute(300), to: minute(360) }                     // downloaded, but no post there
     save()
     printed = []
     await command('score')
-    expect(text()).toContain('must-not pass, 1 missing')
+    expect(text()).toContain('must-not pass, 0 fail, 0 not proven, 1 missing')
   })
 
   test('makes no engine and no call without --max-calls, and says what to do', async () => {
@@ -701,10 +926,11 @@ describe('the command', () => {
     printed = []
     await command('score')
     expect(claude.inputs.length + gemini.inputs.length).toBe(calls)
-    expect(text()).toContain('both: 1 of 1 must-send pass; 1 of 1 must-not pass')
+    expect(text()).toContain('both: 1 of 1 must-send pass, 0 fail, 0 not proven; 1 of 1 must-not pass, 0 fail, 0 not proven; '
+      + 'answers: 0 unreadable, 0 with dropped entries, 0 late; emails from words alone: 0\n')
     expect(text()).toContain('claude: now 45, suggested 45')
     expect(text()).toMatch(/both: 0 events with an email, at most 30 pass: unfinished; stopped at/)
-    expect(text()).toContain('ramla (golan, both): first at 14:06 by claude\n')
+    expect(text()).toMatch(/ramla \(golan, both\): first at 14:06 by (claude|gemini)\n/)
     expect(text()).toContain('ramla (full, both): unfinished\n')
   })
 
@@ -714,8 +940,8 @@ describe('the command', () => {
     await command('cases', '--max-calls', '10')
     await command('score')
     const other = name === 'claude' ? 'gemini' : 'claude'
-    for (const set of ['both', other]) expect(text()).toContain(`${set}: 1 of 1 must-send pass; `)
-    expect(text()).toContain(`${name}: 0 of 1 must-send pass, 1 fail; `)
+    for (const set of ['both', other]) expect(text()).toContain(`${set}: 1 of 1 must-send pass, 0 fail, 0 not proven; `)
+    expect(text()).toContain(`${name}: 0 of 1 must-send pass, 1 fail, 0 not proven; `)
   })
 
   test('the full run waits for nothing but the answers, also while an event is open', async () => {
@@ -766,10 +992,10 @@ describe('the command', () => {
 
   test('fetch says how many posts and calls a run needs, and which must-send posts are there', async () => {
     cases.full = { from: minute(-60), to: minute(60) }
-    cases.cases = [{ name: 'golan', window, first: { from: minute(1), to: minute(2) } }]
+    cases.cases = [{ name: 'golan', window, first: { from: minute(1), to: minute(2), posts: ['a/900', 'c/900', 'a/899'] } }]
     expect(await command('fetch')).toBe(true)
     expect(text()).toContain('3 posts, 3 of them worth judging')
-    expect(text()).toMatch(/golan: 3 posts from 14:01 to 14:01/)
+    expect(text()).toContain('golan: 2 of its 3 posts are there: 14:01 a/900, 14:01 c/900\n')
     expect(text()).toMatch(/cases.*claude 2, gemini 2/)
     expect(text()).toMatch(/full.*claude 1, gemini 1/)
   })
@@ -781,3 +1007,25 @@ describe('the command', () => {
     expect(printed[0]).toMatch(/22 Dec 2026 14:06 .*https:\/\/t\.me\/a\/1 .*פיגוע/)
   })
 })
+
+// npm's shell can pass one Ctrl-C on twice.
+test('a second SIGINT within a second is ignored, and a later one ends the replay', async () => {
+  const script = `import { onInterrupt } from ${JSON.stringify(new URL('../replay/run.ts', import.meta.url).href)}
+    onInterrupt(() => console.log('stopping'))
+    setInterval(() => {}, 1000)
+    console.log('ready')`
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const ended = once(child, 'close')
+  let printed = ''
+  child.stdout.on('data', data => { printed += data })
+  await vi.waitFor(() => expect(printed).toContain('ready'), 5000)
+  child.kill('SIGINT')
+  await vi.waitFor(() => expect(printed).toContain('stopping'), 5000)
+  child.kill('SIGINT')
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  expect(child.exitCode).toBeNull()
+  expect(child.signalCode).toBeNull()
+  child.kill('SIGINT')
+  expect(await ended).toEqual([130, null])
+  expect(printed).toBe('ready\nstopping\n')
+}, 20_000)
