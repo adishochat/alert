@@ -140,7 +140,7 @@ check_gemini() {
   # The address goes in on standard input, so it never shows in the process list.
   # The answer stays in memory: an error page can repeat the address.
   response=$(printf 'url = "%s"\n' "$url" |
-    curl -q -sS -g -L -m 60 -K - -w '\n%{http_code}' \
+    curl -q -sS -g -m 60 -K - -w '\n%{http_code}' \
       -H 'Content-Type: application/json' \
       -H 'Accept: application/json, text/event-stream' \
       --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_gemini","arguments":{"prompt":"Reply with ok","system_instruction":"Answer with one word.","model":"gemini-3.5-flash-lite","temperature":0,"max_output_tokens":2000}}}')
