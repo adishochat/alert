@@ -1,0 +1,80 @@
+# Decisions made while building stage 1
+
+The [design](superpowers/specs/2026-12-22-alert-design.md) says what the service does. These are the choices it left open, made without asking the
+owner first. Each says what it costs if it turns out wrong, so it can be changed.
+
+## When an email goes out
+
+| Decision | Why | If it's wrong |
+|---|---|---|
+| "New attack" from an engine, on a post that already belongs to an event, or in the same area within the hour, joins that event | one official post, or one attack, would send two emails | an update may be missing |
+| A sure "new attack" can leave an event that the other engine chose | the first plan lost real alerts there | now and then a second email about one attack |
+| An event of unknown area takes in reports from elsewhere for 10 minutes, not an hour | it would swallow a different attack | a second email |
+| After an all-clear, repeats stay silent for 15 minutes; an explicit "new" goes out at once | on 30 Nov a channel repeated the shooting 3 minutes after the all-clear | an attack in those minutes waits until an engine calls it new |
+| An event that was closed before any email counts as not there | one channel's wrong "it's over" must not hide the other engine's strong report | a false alarm may still go out |
+| One silent case stays: both engines take a new attack in the same area for the old one | every further rule adds second emails | an attack without an email; the replay counts these |
+| Time limits go by the time of the post, not of the answer | Gemini can take 45 seconds | none known |
+| The strict phrases stay silent for an hour after the last post about an event, not for as long as it's open | an attack in the morning must not switch off the last safety net for the evening | at most an email an hour while both engines are out |
+| Sources with the same name are one channel | ynet's channel and its site confirmed each other | an all-clear needs a truly different channel |
+
+## The engines
+
+| Decision | Why | If it's wrong |
+|---|---|---|
+| A call counts from its start, also when it's cut off | a service that crashes in a loop would have no cap | a few calls a day count without an answer |
+| Calls refused for the sign-in or a limit don't count | they use nothing, and would keep an engine off after it's repaired | none known |
+| Batches cover at most 10 minutes of posts | in longer ones first reports were taken for old news | a few more calls after an outage |
+| While an event is open, each engine is asked every 30 seconds, not every 60 | with 60, a second attack elsewhere took over a minute in 6 of 40 simulated runs; with 30 in none | on a big day the daily cap comes about half an hour sooner; `openEventGapSeconds` in `config/judge.json` |
+| Gemini may write up to 4,000 tokens, not 2,000 | a cut-off answer is lost whole | none known |
+| Posts over an hour old aren't shown to the engines | simpler; matters only for two hours after a start | less background then |
+| A dial's middle under 10 is refused | the dial would work backwards | none known |
+| From the second failed try in a row to load older pages, what was loaded is used | a busy channel would be blind during an attack | a gap in older posts |
+
+## The email and sending it
+
+| Decision | Why | If it's wrong |
+|---|---|---|
+| The second email is labelled "עדכון ממקור רשמי" | only an official statement triggers it, so "confirmed by another source" wasn't true | wording |
+| The email names the engines whose reports sent it | the owner turns the dials by it | one line to change |
+| Addresses inside a post are taken out; phone numbers stay | the email should link only to the original report | an address is missing that the original shows |
+| Email headings have their own limit of 50 characters | all-clears were cut | a slightly longer heading |
+| A draft that still says "draft" 13 seconds after the send was asked is sent again | the other way loses the alert | one duplicate in a rare failure. To try on the trial list: does Resend refuse to send one broadcast twice? |
+| Emails go one at a time; new ones before those being tried again | simple, and never twice | a new alert may wait up to 20 seconds |
+
+## Health and notices
+
+| Decision | Why | If it's wrong |
+|---|---|---|
+| At most one notice per problem in 3 hours; for a single source only after it worked for a day | few emails, as the owner asked | a notice comes late |
+| Every lost alert has its own notice | each is a different attack | up to 10 a day |
+| "Refused" is two refusals in a row | one can mean "already sent" | the notice comes a few seconds later |
+| `/health` is bad when an alert or a notice is stuck for 5 minutes | the outside monitor is the only way out that doesn't need Resend | a monitor email during a short outage of Resend |
+| `/health` is bad after 4 hours without a fresh post | the longest real gap was 126 minutes | a false notice on a very quiet day, and surely on Yom Kippur |
+| A failing database makes the service unhealthy | alerts can be lost | none known |
+| A second copy of the program ends before it sends anything | it could send an alert twice | none known |
+
+## The replay
+
+| Decision | Why | If it's wrong |
+|---|---|---|
+| Reports within three minutes of the first count as the first | decided before any engine was asked | a case passes with an email up to 3 minutes later |
+| A case that hangs on late or unreadable answers is "not proven" | nothing may look better than it was | a case needs a second run |
+| Such questions may be asked again, but a fail stays a fail | asking again until the result pleases proves nothing | one unlucky answer keeps a case failed until the instructions change |
+| The long run may have 1 doubtful answer in 100 | the live service has some too | up to 37 of 3,700 could hide something; the number is printed |
+
+## Known limits and small things left
+
+- On a day with 60 or more posts an hour from morning to night, both engines reach their cap in the evening. From then on only the strict phrases send, at
+  most once an hour, and maybe again about the same attack. The owner gets a notice about each cap.
+- While both engines are out, a second attack elsewhere within the hour waits up to that hour.
+- One channel that stands still isn't noticed while others go on. The 4 hours without fresh posts begin again at each start.
+- With restarts more than once an hour, a dead source isn't reported; within a day of one another, a source's old notice stays open.
+- A notice about Resend that gets out late may describe a problem that is over.
+- `npm run test-alert`: when a broadcast was canceled, one line says two things; its 2-minute limit and a failed first count have no test.
+- After the clock is set back, one kind of log line may stay silent for up to 70 minutes.
+- Posts with only a picture cost a few extra requests. Some channels' "N comments" line stays at the end of a post.
+- An `<` inside a quoted attribute of a page would leave a scrap of text; not seen on real pages. A cut inside a very long emoji can end on an
+  invisible joiner.
+- Tests: one in `store.test.ts` asserts nothing; none runs older code on a newer database, which is needed before the second migration; some
+  reach into the database directly; SQLite prints a warning.
+- `scripts/server-check.sh` lets a few oddly named variables of the service through. Harmless.

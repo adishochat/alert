@@ -551,9 +551,9 @@ export class EngineError extends Error { reason: EngineErrorReason }   // the ty
 | effort | `low` | `minimal` (that model's default; the MCP server has no setting for it) |
 | dailyCalls, slowAfterCalls | 400, 250 | 400, 250 |
 | timeoutSeconds | 20 | 45 |
-| other | `maxBudgetUsd` 0.02 | `googleDailyLimit` null, `maxOutputTokens` 2000 |
+| other | `maxBudgetUsd` 0.02 | `googleDailyLimit` null, `maxOutputTokens` 4000 |
 
-`openEventGapSeconds` 60, `slowGapSeconds` 300. With a `googleDailyLimit`, `dailyCalls` becomes the lower of 400 and 80% of it, and `slowAfterCalls` five eighths of that. Gemini gets 45 seconds because it took 8 to 38 in the test, and Claude's alerts don't wait for it.
+`openEventGapSeconds` 30, `slowGapSeconds` 300. With a `googleDailyLimit`, `dailyCalls` becomes the lower of 400 and 80% of it, and `slowAfterCalls` five eighths of that. Gemini gets 45 seconds because it took 8 to 38 in the test, and Claude's alerts don't wait for it.
 
 - [ ] **Step 2: Write `prompts/judge.txt`**
 

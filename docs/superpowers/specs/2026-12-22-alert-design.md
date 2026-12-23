@@ -262,8 +262,11 @@ answer, even when it arrives later, and a report command lists for each alert wh
 - Posts that arrive together share one call, up to 20 posts from at most 10 minutes, each cut to 300 characters.
 - For background an engine gets only the open events and up to 10 related posts from the last hour, cut to 200 characters.
 - It lists only posts that might matter, so a quiet batch gets an almost empty answer.
-- While an event is open, at most one call a minute per engine. After 250 calls in a day, one every 5 minutes, so the last 150 last
-  for 12 hours. Posts with a phrase from the strict list skip that wait.
+- While an event is open, at most one call every 30 seconds per engine **[call]**. With one a minute, a second attack in another area took over 60 seconds
+  in 6 of 40 simulated runs; with 30 seconds in none. After 250 calls in a day, one every 5 minutes. Posts with a phrase from the strict list
+  skip that wait.
+- **The limit of this:** with 60 posts an hour all day, more than on the morning of 7 Oct, both engines reach their cap in the evening, and with
+  400 an hour in the early afternoon. After that only the strict phrases can start an alert. The owner gets a notice about each cap.
 - At the cap an engine stops until midnight, and the owner gets one notice. Calls refused because of the sign-in or a limit use nothing and
   don't count.
 - Each Claude call also has a hard stop at the equivalent of $0.02. A normal call is about $0.0007 at list prices. Nothing is charged:
@@ -344,7 +347,8 @@ raised alert level, not about attackers, so that evening isn't in the table.
 
 - The areas are the north, the West Bank, the Gaza border, the eastern border (Jordan, the Dead Sea, the Arava), and the center with
   Jerusalem. An unknown area matches any.
-- Two channels with the same words count as one, because channels copy each other.
+- Two channels with the same words count as one, because channels copy each other. So do two sources of one channel, such as ynet on
+  Telegram and its site.
 - **The cost:** two separate attacks in the West Bank within an hour give one email, unless the army speaks about the second.
 - After an all-clear email, a report that an engine calls new is a new event at once. A report it takes for the old event stays silent for
   15 minutes and is a new event after that. In Tekoa a channel repeated the shooting three minutes after the all-clear; in the Golan the
@@ -381,7 +385,13 @@ the sending method.
 
 ### Knowing it works
 
-- A health address reports "up" only if sources were read in the last 3 minutes and Claude or Gemini is answering.
+- A health address reports "up" only if sources were read in the last 3 minutes, Claude or Gemini is answering, Resend passed its last check,
+  the database works, and no alert or notice is stuck.
+- **Mail can't report that mail is broken.** An alert that Resend refuses twice in a row, or that hasn't gone out after 5 minutes, makes the
+  health address "down", and so does a notice that can't go out. The outside monitor then tells the owner without Resend.
+- Each lost alert has a notice of its own, and none is dropped before it has gone out.
+- When for 4 hours no post is read within 5 minutes of its own time, the pages stand still or the server's clock is wrong: "down", with a
+  notice. The longest real gap from 1 Nov to 22 Dec 2026 was 126 minutes. On Yom Kippur it will come for nothing.
 - The owner gets a notice when Claude hasn't answered for 10 minutes of trying, or Gemini for 6 hours. Gemini is often busy, so a
   shorter wait would only add noise.
 - The service pings a free outside monitor (healthchecks.io) every minute while healthy. If pings stop for 5 minutes, the
@@ -391,7 +401,8 @@ the sending method.
 - **Few notices:** one per problem, and at most one in 3 hours when it keeps coming back. For a single source the next one comes only after it
   worked for a whole day; in a simulated bad week, one unsteady source would otherwise have sent 23. A Resend that doesn't answer for a moment
   is no problem yet; a clear refusal is.
-- Once a day it checks that Resend still accepts the key and that the domain is still verified.
+- Once a day, at every start and after a refused alert it checks that Resend accepts the key, that the domain is verified, that the owner is
+  subscribed, and that the list isn't empty.
 - It appears on the shochat.app dashboard like the other apps.
 
 ## Proving it before launch
