@@ -75,9 +75,9 @@ addEventListener('pageshow', event => { if (event.persisted) document.querySelec
 `
 
 const STYLE = `
-:root{color-scheme:light dark;--top:#F5F8FC;--bottom:#E1EAF4;--card:#ffffff;--text:#0b1320;--soft:#4b5563;--line:#d3dde8;--button:#0071EC;
---focus:#0062CE;--red:#D70015;--field:#ffffff;--edge:#7d8b9c;--band:#1F4E5F;--foam:#EAF2F2;--dim:#b9d3d8}
-@media(prefers-color-scheme:dark){:root{--top:#070B16;--bottom:#111A2E;--card:#1C1C1E;--text:#ffffff;--soft:#b4bccb;--line:#333b4c;--button:#0974DF;
+:root{color-scheme:light dark;--top:#F5F8FC;--bottom:#E1EAF4;--card:#ffffff;--text:#0b1320;--soft:#4b5563;--button:#0071EC;
+--focus:#0062CE;--red:#D70015;--field:#ffffff;--edge:#7d8b9c;--band:#1F4E5F;--dim:#b9d3d8}
+@media(prefers-color-scheme:dark){:root{--top:#070B16;--bottom:#111A2E;--card:#1C1C1E;--text:#ffffff;--soft:#b4bccb;--button:#0974DF;
 --focus:#3F9EFF;--red:#FF6961;--field:#0f131b;--edge:#77829a;--band:#143a46}}
 *{box-sizing:border-box}
 html{background:var(--band);-webkit-text-size-adjust:100%}
@@ -92,16 +92,15 @@ p{margin:0 0 6px}p:last-child{margin-bottom:0}
 .status i{flex:none;width:10px;height:10px;border-radius:50%;background:#34C759}
 .status.off{color:var(--red);font-weight:600}.status.off i{background:#FF3B30}
 .card{background:var(--card);border-radius:14px;padding:14px 16px;margin-top:16px}
-ul{margin:0;padding:0;list-style:none}li{padding:9px 0;border-top:1px solid var(--line);font-size:15px}li:first-child{border:0}
 label{font-weight:600}
 input[type=email]{display:block;width:100%;height:48px;border:1px solid var(--edge);border-radius:12px;background:var(--field);color:var(--text);
 padding:0 14px;margin:6px 0 10px;font:inherit;text-align:right}
 button{display:block;width:100%;height:48px;border:0;border-radius:24px;background:var(--button);color:#ffffff;font:inherit;font-weight:600;cursor:pointer;margin:0 0 10px}
-form:last-child>button:last-child{margin-bottom:4px}
+form>button:last-child{margin-bottom:4px}
 button:disabled{opacity:.6;cursor:default}
 input:focus-visible,button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .wave{display:block;width:100%;height:20px;margin-bottom:-1px;fill:var(--band)}
-footer{background:var(--band);color:var(--dim);font-size:15px}footer p{margin-bottom:10px}footer b{color:var(--foam)}footer a{color:#ffffff}
+footer{background:var(--band);color:var(--dim);font-size:15px}footer a{color:#ffffff}
 footer a:focus-visible{outline:3px solid #ffffff;outline-offset:2px}
 `
 
@@ -110,18 +109,15 @@ const text = escapeHtml
 const line = (value: string) => text(value).replace(/[\w.]+@[\w.]+/g, address => `<bdi>${address}</bdi>`)
 
 function form({ email = '', error, siteKey }: PageState): string {
-  const { label, placeholder, button, note } = COPY.form
+  const { label, placeholder, button } = COPY.form
   const wrong = error ? ' aria-invalid="true" aria-describedby="error"' : ''
   return `<form class="card" id="join" method="post" action="/subscribe">
 <label for="email">${label}</label>
 <input id="email" name="email" type="email" dir="ltr" required maxlength="254" autocomplete="email" placeholder="${placeholder}" value="${text(email)}"${wrong}>
 ${error ? `<p class="error" id="error" role="alert">${text(error)}</p>\n` : ''}<div class="cf-turnstile" data-sitekey="${text(siteKey)}" data-language="he" data-size="flexible" data-appearance="interaction-only"></div>
 <button>${button}</button>
-<p class="soft">${note}</p>
 </form>
-<section class="card"><h2>${COPY.sample.heading}</h2><p><strong>${text(COPY.sample.subject)}</strong></p><p class="soft">${text(COPY.sample.preview)}</p></section>
-${COPY.lists.map(({ heading, items }) =>
-    `<section class="card"><h2>${heading}</h2><ul>${items.map(item => `<li>${text(item)}</li>`).join('')}</ul></section>`).join('\n')}`
+<section class="card"><h2>${COPY.sample.heading}</h2><p><strong>${text(COPY.sample.subject)}</strong></p><p class="soft">${text(COPY.sample.preview)}</p></section>`
 }
 
 function card(version: Exclude<Version, 'form'>, token = ''): string {
@@ -154,7 +150,7 @@ ${version === 'form' ? form(state) : card(version, state.token)}
 </main>
 <svg class="wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26C150 4 300 4 450 22S750 44 900 24 1110 8 1200 20V46H0Z"/></svg>
 <footer><div>
-${COPY.know.map(([strong, rest]) => `<p><b>${text(strong)}</b> ${text(rest)}</p>`).join('\n')}
+${COPY.know.map(value => `<p>${text(value)}</p>`).join('\n')}
 <p><a href="${CODE_URL}" rel="noopener">${COPY.code}</a></p>
 </div></footer>
 <script nonce="${nonce}">${statusText}
