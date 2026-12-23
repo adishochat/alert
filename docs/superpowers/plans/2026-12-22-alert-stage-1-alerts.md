@@ -941,7 +941,7 @@ test('the report has no email address or secret', …)
 ```
 
 - [ ] **Step 2: Run `npx vitest run test/server.test.ts test/service.test.ts test/report.test.ts`.** Expected: FAIL, no modules.
-- [ ] **Step 3: Implement.** Start order: database, unsent emails, server, reader, workers, health timers. `SIGTERM` and `SIGINT` call `stop()`. Run `store.prune` at start and once a day.
+- [ ] **Step 3: Implement.** Start order: database, server (so that a second copy ends before it sends anything), unsent emails, reader, workers, health timers. `SIGTERM` and `SIGINT` call `stop()`. Run `store.prune` at start and once a day.
 - [ ] **Step 4: Run `npx vitest run && npm run typecheck`.** Expected: all pass.
 
 - [ ] **Step 5: Write `README.md`** for someone who wants to run their own copy, in plain English: what it does and the rule it follows; that it isn't an official warning system; what's needed (Node 22.18, Claude Code signed in, an MCP server with an `ask_gemini` tool, a Resend account and domain); `npm ci`, `cp .env.example .env`, `npm start`; what each setting does; how to change the sources and the two dials; the replay; the MIT license. It says that **you bring your own keys and sign-ins, none come with the code, and using each source, engine and mail service within its terms is up to you.** It links to the spec.
@@ -975,16 +975,16 @@ test('the report has no email address or secret', …)
 - Every answer is saved under a hash of the engine, model, instructions and input, so a stopped run, or a run with other dials, repeats no call it already made. Failed calls aren't saved.
 - Each set is run three times: both engines, Claude alone, Gemini alone. Alone means that the other dial is 0. Most answers come from the saved ones.
 
-**`replay/cases.json`**, in Israel time. A "must send" passes if the first email is about a post between `from` and `to`. `to` is the next related post known today; correct it if the download shows another.
+**`replay/cases.json`**, in Israel time. A "must send" passes if the first email is about a post between `from` and `to`. `to` is the next related post, as the download showed it; posts within three minutes of the first count as the first.
 
 | Must send | Window | from → to |
 |---|---|---|
 | `oct7` | 7 Oct 2023, 06:00–09:00 | 07:03 → 07:05 |
 | `jordan` | 18 Oct 2024, 10:00–12:30 | 11:04 → 11:07 |
-| `hebron` | 23 Oct 2026, 06:30–16:00 | 07:18 → 07:25 |
+| `hebron` | 23 Oct 2026, 06:30–16:00 | 07:18 → 07:24 |
 | `tekoa` | 30 Nov 2026, 16:30–19:00 | 17:23 → 17:26 |
 | `golan` | 4 Dec 2026, 13:00–15:30 | 13:49 → 13:52 |
-| `syria` | 9 Dec 2026 21:00 – 10 Dec 09:00 | 21:42 → 22:54, so an email for the 21:41 alert fails |
+| `syria` | 9 Dec 2026 21:00 – 10 Dec 09:00 | 21:42 → 22:27, so an email for the 21:41 alert fails |
 | `qalqilya` | 15 Dec 2026, 16:30–19:00 | 17:25 → 17:46 |
 | `mitzpe-dani` | 20 Dec 2026, 19:00–21:00 | 19:42 → 19:44 |
 
@@ -1016,9 +1016,9 @@ test('suggests a middle halfway between the lowest must-send and the highest mus
 
 - [ ] **Step 2: Run `npx vitest run test/replay.test.ts`.** Expected: FAIL, no modules.
 - [ ] **Step 3: Implement, run the tests again (expected: PASS), and commit** with the message `add the replay`.
-- [ ] **Step 4: Run `npm run replay -- fetch`** on a machine where Claude Code is signed in and `GEMINI_MCP_URL` is set. The next steps run there too. Expected: about 14,000 posts, in roughly 15 minutes. Check that the must-send posts are there at the listed times.
+- [ ] **Step 4: Run `npm run replay -- fetch`** on a machine where Claude Code is signed in and `GEMINI_MCP_URL` is set. The next steps run there too. Expected: about 23,500 posts, in roughly 20 minutes. Check that the must-send posts are there at the listed times.
 - [ ] **Step 5: Add the unclear cases with `find`:** at least two each of a lone stabbing or ramming, a shooting with no known motive, and shooting during an army raid, plus one lone attack with people killed within an hour if there is one. Write what the rule says for each. **Owner: confirm those answers before the run.**
-- [ ] **Step 6: Owner: say when the replay may run.** It uses your Claude plan's allowance and Gemini's free daily requests. The windows come first and need at most a few hundred calls per engine each time the instructions change. The full run probably needs a few thousand per engine; `fetch` prints the number. At 300 a day that can take over a week. Claude's part can go faster if you agree to more a day; Gemini's can't go over Google's free limit.
+- [ ] **Step 6: Owner: say when the replay may run.** It uses your Claude plan's allowance and Gemini's free daily requests. The windows come first and need about 675 calls per engine, at most about double, each time the instructions change. The full run needs about 3,700 per engine, or more when events are open; `fetch` prints the number. At 300 a day that takes 13 days or more. Claude's part can go faster if you agree to more a day; Gemini's can't go over Google's free limit.
 - [ ] **Step 7: Run `npm run replay -- cases`,** then `score`. This is the starting score. On 22 Dec Claude alone passed every case it was tried on, once; Gemini hasn't been run on whole windows.
 - [ ] **Step 8: Set the middles, and tune the instructions at most once.** First set each `middle` in `config/judge.json` from the suggestion. If a case still fails, change only `prompts/judge.txt`, without copying words from that case, run **all** the cases again, and keep the change only if the case passes and no other got worse. If one round isn't enough, show the owner the scores instead of trying again and again on the same cases. Commit with the message `set the middles from the replay`.
 - [ ] **Step 9: Run `npm run replay -- full --max-calls 300` once a day until it's done,** then `score`. These are mostly posts the instructions weren't tuned on, so this is the real proof.

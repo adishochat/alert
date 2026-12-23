@@ -370,7 +370,10 @@ raised alert level, not about attackers, so that evening isn't in the table.
   Confirmations are capped at 80 a day, so owner notices always get through. **[call]**
 - `shochat.app` is added there as a sending domain. Its DNS records don't touch the domain's incoming mail. Resend recommends a
   subdomain, because complaints would then affect only that subdomain; the owner asked for `alert@shochat.app`, so that stands.
-- A failed send is retried without ever sending the same alert twice.
+- A failed send is retried without ever sending the same alert twice. When Resend's answer to a send is lost, its status is read after 3
+  seconds, and only a draft that is still a draft 13 seconds after the request is sent again. Not known yet: whether Resend refuses to send one
+  broadcast twice. Try it on the trial segment.
+- After 30 minutes a send is given up and the owner gets a notice. A new alert goes before older ones that are being retried.
 
 **Speed target:** under 60 seconds from a post appearing on Telegram to the email being handed to Gmail. This hasn't been
 measured. Measure broadcast speed during setup. If it misses the target, bring the numbers to the owner before changing
@@ -383,14 +386,18 @@ the sending method.
   shorter wait would only add noise.
 - The service pings a free outside monitor (healthchecks.io) every minute while healthy. If pings stop for 5 minutes, the
   monitor emails the owner. The server can't report its own death. **[call]**
-- One source failing for an hour sends the owner a notice. All Telegram sources failing for 10 minutes does too.
+- One source failing for an hour sends the owner a notice. All Telegram sources failing for 10 minutes does too. So does a database that can't
+  be written for 10 minutes, such as a full disk.
+- **Few notices:** one per problem, and at most one in 3 hours when it keeps coming back. For a single source the next one comes only after it
+  worked for a whole day; in a simulated bad week, one unsteady source would otherwise have sent 23. A Resend that doesn't answer for a moment
+  is no problem yet; a clear refusal is.
 - Once a day it checks that Resend still accepts the key and that the domain is still verified.
 - It appears on the shochat.app dashboard like the other apps.
 
 ## Proving it before launch
 
-**Replay:** run the judge over real past posts, in order, as if live. That's more than 14,000 posts, which would use a noticeable part
-of the plan's allowance, so ask the owner when to run it, and spread it out. Posts go in
+**Replay:** run the judge over real past posts, in order, as if live. That's 19,286 posts, of which 6,537 pass the word check: about 3,700
+calls per engine or more, a noticeable part of the plan's allowance, so ask the owner when to run it, and spread it out. Posts go in
 in groups of at most ten minutes: in longer ones the engine takes a report for old news when later posts sit beside it.
 
 | Must send | First usable report | Source |
@@ -422,7 +429,8 @@ Hebron the same day, and for the building burned near Givat Ronen on 20 Dec.
 | 20 Dec 2026, armed men near Gaza's yellow line | inside Gaza |
 | 21 Dec 2026, missiles at a US base in Kuwait | abroad |
 
-**Pass:** every "must send" goes out on the first usable report or the next related post, no "must not send" goes out, and the
+**Pass:** every "must send" goes out on the first usable report or the next related post (reports within three minutes of the first count as
+the first), no "must not send" goes out, and the
 whole replay of 1 Nov to 22 Dec 2026 finds no more than 30 events, about four a week, each of them inside the rule. It reports Claude
 alone, Gemini alone and the two together, and sets the middle of each dial. The builder adds past examples of the unclear cases in the table (a lone stabbing or ramming, a shooting with no known motive, an army raid) before running it.
 
