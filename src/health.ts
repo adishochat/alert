@@ -39,7 +39,7 @@ const NOTICE_NOT_OUT = 'a notice to the owner has not gone out'
 
 export interface HealthAnswer { healthy: boolean; reasons: string[]; lastReadAt: number | null; mailMode: 'log' | 'resend' }
 export type NoticeKey = `source:${string}` | `send-failed:${number}` | 'telegram' | 'stale' | 'claude' | 'gemini'
-  | 'claude-cap' | 'gemini-cap' | 'email-cap' | 'resend' | 'database'
+  | 'claude-cap' | 'gemini-cap' | 'email-cap' | 'resend' | 'database' | 'confirmations-cap' | 'list-full'
 
 interface Notice { since: number; sent: boolean; text: string; kind?: ResendTrouble }
 interface Told { at: number; kind?: ResendTrouble }      // the last notice sent for a key
@@ -406,6 +406,8 @@ export class Health {
         const { start, end } = israelDay(since)
         over = now >= end || now < start
       } else if (key === 'email-cap') over = Math.abs(now - since) >= DAY
+      else if (key === 'confirmations-cap') over = Math.floor(now / DAY) !== Math.floor(since / DAY)   // Resend's day is UTC
+      else if (key === 'list-full') over = Math.abs(now - since) >= 7 * DAY
       if (over) this.recovered(key)
     }
   }
@@ -525,6 +527,8 @@ function subjectOf(key: NoticeKey): string {
     'email-cap': 'Alert: the email cap was reached',
     resend: 'Alert: Resend failed its check',
     database: 'Alert: the database is not working',
+    'confirmations-cap': 'Alert: sign-up is closed until tomorrow',
+    'list-full': 'Alert: the list is full',
   }
   return subjects[key]!
 }

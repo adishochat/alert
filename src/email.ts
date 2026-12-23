@@ -186,6 +186,24 @@ ${parts.bodyHtml}
 `
 }
 
+export function renderConfirmation(link: string): Omit<Rendered, 'preview'> {
+  const heading = 'נשארה לחיצה אחת', button = 'אישור ההרשמה'
+  const lead = 'כדי לסיים את ההרשמה להתראות, צריך לאשר שהכתובת הזו שלך.'
+  const small = 'הקישור תקף ל-48 שעות. אם לא נרשמת, אפשר להתעלם מהמייל הזה ולא יישלח דבר נוסף.'
+  const bodyHtml = [
+    `<h1 class="text" style="margin:0 0 8px;font-size:26px;font-weight:bold;line-height:1.3;color:${light.text}">${heading}</h1>`,
+    `<p class="text" style="margin:0;font-size:16px;line-height:1.5;color:${light.text}">${lead}</p>`,
+    `<p style="margin:16px 0"><a class="button" href="${asHtml(link)}" style="display:inline-block;padding:12px 24px;border-radius:8px;font-size:16px;font-weight:bold;text-decoration:none;background:${light.button};color:#ffffff">${button}</a></p>`,
+    `<div class="line" style="border-top:1px solid ${light.line}"></div>`,
+    `<p class="secondary" style="margin:8px 0 0;font-size:13px;color:${light.secondary}">${small}</p>`,
+  ].join('\n')
+  return {
+    subject: 'אישור הרשמה להתראה',
+    html: layout({ preview: 'נשארה לחיצה אחת לסיום ההרשמה', bodyHtml }),
+    text: [heading, '', lead, '', `${button}: ${link}`, '', small].join('\n'),
+  }
+}
+
 export function makeQueueEmail(store: Store, sources: Source[], clock: Clock): (r: EmailRequest) => void {
   return r => {
     const sourceName = nameOf(sources, r.post.source)

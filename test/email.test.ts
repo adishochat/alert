@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { cleanTitle, layout, makeQueueEmail, renderAlert } from '../src/email.ts'
+import { cleanTitle, layout, makeQueueEmail, renderAlert, renderConfirmation } from '../src/email.ts'
 import type { EmailRequest } from '../src/events.ts'
 import type { Source } from '../src/sources.ts'
 import { Store, type By, type Post } from '../src/store.ts'
@@ -29,6 +29,15 @@ function inBoth(m: { html: string; text: string }, strings: string[]) {
     expect(m.text).toContain(s)
   }
 }
+
+test('the confirmation has its link as a button and as text', () => {
+  const link = 'https://alert.example.com/confirm?t=abc'
+  const { subject, html, text } = renderConfirmation(link)
+  expect(subject).toBe('אישור הרשמה להתראה')
+  expect(html).toContain(`href="${link}"`)
+  expect(html).not.toContain('{{{')                        // it is no broadcast, so nothing fills in an unsubscribe link
+  expect(text).toContain(link)
+})
 
 test('first report', () => {
   const m = render()
