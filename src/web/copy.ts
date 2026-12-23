@@ -4,10 +4,13 @@ export const COPY = {
   lead: 'מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות.',
   form: {
     label: 'כתובת מייל', placeholder: 'name@example.com', button: 'הרשמה',
+    wait: 'רגע, בודקים שזו לא תוכנה.', act: 'צריך להשלים את הבדיקה שמעל הכפתור, וההרשמה תמשיך מעצמה.',
     note: 'בדרך כלל כמה מיילים בשבוע. נשלח קישור לאישור, וההרשמה מסתיימת אחרי לחיצה עליו.',
   },
+  count: { stop: 'עצירת הספירה', go: 'חידוש הספירה' },
   errors: {
-    address: 'הכתובת לא נראית תקינה.',
+    title: 'שגיאה בהרשמה',
+    address: 'הכתובת לא נראית תקינה. כתובת נראית כך: name@example.com',
     person: 'לא הצלחנו לוודא שזו לא תוכנה. אפשר לנסות שוב.',
   },
   sample: {
@@ -49,6 +52,35 @@ export const COPY = {
     badLink: { heading: 'הקישור לא תקף', lines: ['ייתכן שעברו 48 שעות מאז שנשלח. אפשר להירשם שוב.'] },
     tryAgain: { heading: 'משהו השתבש', lines: ['אפשר לנסות שוב בעוד כמה דקות.'] },
   },
+  // What it says must stay true: change it, and the date, together with the page.
+  accessibility: {
+    heading: 'הצהרת נגישות',
+    intro: 'חשוב לנו שגם אנשים עם מוגבלות יוכלו להשתמש באתר. אנחנו פועלים כדי שיעמוד בתקן הישראלי ת"י 5568 ברמה AA, שמבוסס על WCAG 2.0.',
+    sections: [
+      {
+        heading: 'מה נעשה באתר',
+        items: [
+          'אפשר להשתמש בעמודי האתר במקלדת בלבד, ורואים איפה נמצאים.', 'לכותרות, לרשימות ולשדה המייל יש סימון שקוראי מסך משתמשים בו.',
+          'הטקסט ברור על הרקע, גם במצב כהה.', 'אפשר להגדיל את התצוגה פי שניים, או להשתמש במסך צר, בלי לאבד תוכן.',
+          'אפשר לעצור את ספירת השניות שבראש העמוד.', 'שגיאה בהרשמה מוסברת במילים.',
+        ],
+      },
+      {
+        heading: 'מה עדיין חסר',
+        items: [
+          'האתר נבדק בכלים אוטומטיים ובמקלדת, ועדיין לא נבדק עם קוראי מסך.',
+          'הבדיקה שההרשמה לא נעשית על ידי תוכנה היא של Cloudflare, והנגישות שלה לא בשליטתנו.',
+          'הקישור לדיווח המקורי שבמיילים מוביל לאתרים אחרים, שהנגישות שלהם לא בשליטתנו.',
+        ],
+      },
+      { heading: 'הנגישות של השירות', items: ['השירות ניתן רק באתר ובמייל, ואין מקום שמקבלים בו קהל.'] },
+    ],
+    report: {
+      heading: 'דיווח על בעיה או בקשת התאמה', line: 'כדאי לכתוב מה הבעיה, באיזה עמוד, ובאיזה דפדפן או קורא מסך.',
+      email: 'במייל:', github: 'דיווח ב-GitHub', note: '(גלוי לכולם, ודורש חשבון)',
+    },
+    updated: 'ההצהרה עודכנה ב-23 בדצמבר 2026.', back: 'לעמוד הראשי',
+  },
   know: [
     ['חלק מהמיילים יתבררו כשגויים.', 'המייל יוצא לפי הדיווח הראשון, לפני אישור רשמי. אם החשש יוסר, יישלח עדכון.'],
     ['זו לא מערכת התרעה רשמית.', 'תמיד יש לפעול לפי הנחיות פיקוד העורף.'],
@@ -58,8 +90,9 @@ export const COPY = {
 } as const
 
 // Also sent to the browser as it is written here, so it must use nothing from outside itself.
-export function statusText(healthy: boolean, secondsAgo: number | null): string {
+export function statusText(healthy: boolean, secondsAgo: number | null, counting = true): string {
   if (!healthy || secondsAgo === null) return 'המערכת לא פעילה כרגע ולא יישלחו התראות עד שתחזור.'
+  if (!counting) return 'המערכת פעילה.'
   const seconds = Math.max(1, Math.floor(secondsAgo)), minutes = Math.floor(seconds / 60)
   const ago = seconds === 1 ? 'שנייה' : seconds < 60 ? `${seconds} שניות` : minutes === 1 ? 'דקה' : `${minutes} דקות`
   return `המערכת פעילה. בדיקה אחרונה: לפני ${ago}`

@@ -7,12 +7,11 @@ import type { HealthAnswer } from '../health.ts'
 import type { Route } from '../server.ts'
 import type { Settings } from '../settings.ts'
 import { cleanEmail, type Signup } from '../signup.ts'
-import { COPY } from './copy.ts'
 import { renderPage, type PageState, type Version } from './page.ts'
 import type { CheckPerson } from './turnstile.ts'
 
 const BODY_LIMIT = 4096
-const STATUS: Record<Version, number> = { form: 200, sent: 200, confirm: 200, ok: 200, full: 200, busy: 200, badLink: 404, tryAgain: 503 }
+const STATUS: Record<Version, number> = { form: 200, sent: 200, confirm: 200, ok: 200, full: 200, busy: 200, badLink: 404, tryAgain: 503, accessibility: 200 }
 
 interface Deps {
   settings: Settings; signup: Pick<Signup, 'request' | 'linkIsGood' | 'confirm'>; isFull: () => Promise<boolean>
@@ -23,7 +22,7 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
   function show(res: ServerResponse, version: Version, more: Pick<PageState, 'error' | 'email' | 'token'> = {}, status = STATUS[version]): void {
     const nonce = randomBytes(16).toString('base64')
     const { healthy, lastReadAt } = health()
-    const html = renderPage({ version, healthy, lastReadAt, now: clock.now(), siteKey: settings.turnstileSiteKey, nonce, ...more })
+    const html = renderPage({ version, healthy, lastReadAt, now: clock.now(), siteKey: settings.turnstileSiteKey, contact: settings.accessibilityEmail, nonce, ...more })
     const cloudflare = version === 'form' ? ' https://challenges.cloudflare.com' : ''
     res.writeHead(status, {
       'content-type': 'text/html; charset=utf-8',
@@ -55,9 +54,9 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
         if (!settings.signupOpen) return show(res, 'busy')
         const typed = body.get('email') ?? ''
         const email = cleanEmail(typed)
-        if (!email) return show(res, 'form', { error: COPY.errors.address, email: typed }, 400)
+        if (!email) return show(res, 'form', { error: 'address', email: typed }, 400)
         if (!await checkPerson(body.get('cf-turnstile-response') ?? '', ipOf(req, settings.clientIpHeader)))
-          return show(res, 'form', { error: COPY.errors.person, email: typed }, 403)
+          return show(res, 'form', { error: 'person', email: typed }, 403)
         show(res, await signup.request(email))
       },
     },
@@ -76,6 +75,7 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
         if (body) show(res, await signup.confirm(body.get('t') ?? ''))
       },
     },
+    { method: 'GET', path: '/accessibility', handle: async (_req, res) => show(res, 'accessibility') },
     {
       method: 'GET', path: '/status.json',
       async handle(_req, res) {

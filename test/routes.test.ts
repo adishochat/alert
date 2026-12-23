@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { systemClock } from '../src/clock.ts'
 import { readJudgeConfig } from '../src/judge.ts'
 import { buildService } from '../src/main.ts'
+import { escapeHtml } from '../src/html.ts'
 import { readSettings } from '../src/settings.ts'
 import { MAX_CONTACTS } from '../src/subscribers.ts'
 import { COPY } from '../src/web/copy.ts'
@@ -178,6 +179,12 @@ test('a bad link says so', async () => {
     const answer = await ask(path)
     expect([answer.status, answer.body.includes(COPY.cards.badLink.heading)]).toEqual([404, true])
   }
+})
+
+test('the statement about accessibility has the address from the settings, also with sign-up closed', async () => {
+  await start({ SIGNUP_OPEN: '0', ACCESSIBILITY_EMAIL: 'access@example.com' })
+  const { status, body } = await ask('/accessibility')
+  expect([status, body.includes(escapeHtml(COPY.accessibility.intro)), body.includes('mailto:access@example.com')]).toEqual([200, true, true])
 })
 
 test('every page has the safety headers, with a nonce of its own', async () => {

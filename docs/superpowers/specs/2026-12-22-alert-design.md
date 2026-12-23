@@ -118,13 +118,13 @@ forwards to it, because people will type both. **[call]**
 
 From top to bottom **[call]**:
 1. **התראה**, and one line: "מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות."
-2. A live status line: "המערכת פעילה. בדיקה אחרונה: לפני 12 שניות".
+2. A live status line: "המערכת פעילה. בדיקה אחרונה: לפני 12 שניות", with a button that stops the counting.
 3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: usually a few emails a week, and a link will be sent
    to confirm.
 4. A sample: the subject and second line of a real alert.
 5. When an email is sent, and when it isn't, as two short lists that follow the table above.
 6. What to know: some emails will be wrong, this isn't an official warning system, the address is used only for alerts, and the code
-   is open, with a link to GitHub.
+   is open, with a link to GitHub. Above that link is one to the accessibility statement, which has a page of its own.
 
 | Version | What it says |
 |---|---|

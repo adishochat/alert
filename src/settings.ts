@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { cleanEmail } from './signup.ts'
 
 export interface Settings {
   dbPath: string; host: string; port: number; mailMode: 'log' | 'resend'; mailFrom: string; ownerEmail: string
@@ -8,6 +9,7 @@ export interface Settings {
   redirectHosts: string[]; clientIpHeader: string; publicSegmentId: string; turnstileSiteKey: string; turnstileSecret: string
   signupOpen: boolean
   signupHeld: boolean                     // asked to be open, but alerts go to another list than the one people join
+  accessibilityEmail: string              // shown to everyone in the statement about accessibility; empty = not shown
 }
 
 const NEEDED_TO_SEND = ['MAIL_FROM', 'OWNER_EMAIL', 'RESEND_API_KEY', 'RESEND_DOMAIN_ID', 'RESEND_SEGMENT_ID']
@@ -41,6 +43,8 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
   if (publicUrl && !isOrigin(publicUrl)) throw new Error('PUBLIC_URL must be an address like https://alert.example.com, without a path')
   const clientIpHeader = (env.CLIENT_IP_HEADER || '').toLowerCase()
   if (!/^[a-z0-9-]*$/.test(clientIpHeader)) throw new Error('CLIENT_IP_HEADER must be the name of a header')
+  const accessibilityEmail = env.ACCESSIBILITY_EMAIL || ''
+  if (accessibilityEmail && !cleanEmail(accessibilityEmail)) throw new Error('ACCESSIBILITY_EMAIL must be an email address')
   const signupHeld = wantsSignup && (env.RESEND_SEGMENT_ID || '') !== (env.RESEND_PUBLIC_SEGMENT_ID || '')
 
   return {
@@ -64,6 +68,7 @@ export function readSettings(env: Record<string, string | undefined>): Settings 
     turnstileSecret: env.TURNSTILE_SECRET || '',
     signupOpen: wantsSignup && !signupHeld,
     signupHeld,
+    accessibilityEmail,
   }
 }
 
