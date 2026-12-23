@@ -1,6 +1,6 @@
 import { inspect } from 'node:util'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { makeResend, ResendError, type Resend } from '../src/resend.ts'
+import { makeResend, ResendError, type ContactList, type Resend } from '../src/resend.ts'
 
 // Made up. No part of it may show up in an error.
 const KEY = 're_MadeUp_key123'
@@ -38,7 +38,7 @@ async function failure(call: Promise<unknown>): Promise<ResendError> {
 
 afterEach(() => { vi.useRealTimers() })
 
-const everyCall: [string, (r: Resend) => Promise<unknown>][] = [
+const everyCall: [string, (r: Resend & ContactList) => Promise<unknown>][] = [
   ['createBroadcast', r => r.createBroadcast(broadcast)],
   ['sendBroadcast', r => r.sendBroadcast('b1')],
   ['broadcastStatus', r => r.broadcastStatus('b1')],
@@ -46,6 +46,12 @@ const everyCall: [string, (r: Resend) => Promise<unknown>][] = [
   ['domainStatus', r => r.domainStatus('d1')],
   ['contact', r => r.contact('reader@example.com')],
   ['segmentSize', r => r.segmentSize('segment-1')],
+  ['createContact', r => r.createContact('reader@example.com', 'segment-1')],
+  ['resubscribe', r => r.resubscribe('reader@example.com')],
+  ['addToSegment', r => r.addToSegment('reader@example.com', 'segment-1')],
+  ['removeContact', r => r.removeContact('c1')],
+  ['contactsIn', r => r.contactsIn('segment-1', null)],
+  ['contactsUsed', r => r.contactsUsed()],
 ]
 
 describe('uses the documented paths and field names', () => {
@@ -86,6 +92,37 @@ describe('uses the documented paths and field names', () => {
     expect(calls).toMatchObject([{ method: 'GET', url: 'https://api.resend.com/domains/d1' }])
   })
 
+  test('the calls that change the list', async () => {
+    const { client, calls } = resend(json({ object: 'contact', id: 'c1' }))
+    await client.createContact('a+b/c@example.com', 'seg/1')
+    await client.resubscribe('a+b/c@example.com')
+    await client.addToSegment('a+b/c@example.com', 'seg/1')
+    await client.removeContact('c1')
+    const base = 'https://api.resend.com/contacts'
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['POST', base, { email: 'a+b/c@example.com', unsubscribed: false, segments: [{ id: 'seg/1' }] }],
+      ['PATCH', `${base}/a%2Bb%2Fc%40example.com`, { unsubscribed: false }],
+      ['POST', `${base}/a%2Bb%2Fc%40example.com/segments/seg%2F1`, {}],
+      ['DELETE', `${base}/c1`, undefined],
+    ])
+  })
+
+  test('reads one page of a list', async () => {
+    const one = { id: 'c1', email: 'a@example.com', unsubscribed: false }
+    const { client, calls } = resend(json({ object: 'list', has_more: true, data: [{ ...one, first_name: 'A' }] }))
+    expect(await client.contactsIn('s1', null)).toEqual({ contacts: [one], more: true })
+    await client.contactsIn('s1', 'c1')
+    expect(calls.map(call => call.url)).toEqual(['', '&after=c1'].map(end => `https://api.resend.com/segments/s1/contacts?limit=100${end}`))
+    await failure(resend(json({ data: [one, { id: 'c2' }] })).client.contactsIn('s1', null))
+  })
+
+  test('counts the contacts of the account', async () => {
+    const { client, calls } = resend(json({ object: 'usage', contacts: { used: 7, limit: 1000 } }))
+    expect(await client.contactsUsed()).toBe(7)
+    expect(calls).toMatchObject([{ method: 'GET', url: 'https://api.resend.com/usage' }])
+    await failure(resend(json({ contacts: null })).client.contactsUsed())
+  })
+
   test('finds a contact by address', async () => {
     const { client, calls } = resend(json({ object: 'contact', id: 'c1', email: 'a+b/c@example.com', first_name: 'A', unsubscribed: true }))
     expect(await client.contact('a+b/c@example.com')).toEqual({ id: 'c1', unsubscribed: true })
@@ -116,7 +153,7 @@ describe('uses the documented paths and field names', () => {
       const { client, calls } = resend(refused(500, 'application_error'))
       await failure(call(client))
       expect(calls[0]!.headers).toMatchObject({ Authorization: `Bearer ${KEY}`, 'User-Agent': 'alert' })
-      expect(calls[0]!.headers['Content-Type']).toBe(calls[0]!.method === 'POST' ? 'application/json' : undefined)
+      expect(calls[0]!.headers['Content-Type']).toBe(calls[0]!.body ? 'application/json' : undefined)
       expect(calls[0]!.init.redirect).toBe('error')
     }
   })
@@ -173,7 +210,10 @@ describe('an answer that can not be used is no clear answer', () => {
     ['empty fields', json({ id: '', status: '', unsubscribed: false })],
     ['a body that breaks off', () => new Response(new ReadableStream({ start: c => c.error(new Error(KEY)) }))],
   ] satisfies [string, Reply][])('%s', async (_name, reply) => {
-    for (const [, call] of everyCall) expect((await failure(call(resend(reply).client))).status).toBeNull()
+    // The status alone says that these worked.
+    const needNoAnswer = ['resubscribe', 'addToSegment', 'removeContact']
+    for (const [name, call] of everyCall)
+      if (!needNoAnswer.includes(name)) expect((await failure(call(resend(reply).client))).status).toBeNull()
   })
 
   test('a contact that does not say whether it is unsubscribed', async () => {

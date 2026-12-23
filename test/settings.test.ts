@@ -25,11 +25,14 @@ test('an empty environment gives a safe local setup', () => {
 })
 
 test('every setting is read from its own name', () => {
-  const env = { ...resend, ALERT_DB: 'x.db', HOST: '0.0.0.0', PORT: '8080', MONITOR_URL: 'https://monitor.example/ping', CLAUDE_BIN: '/opt/claude', GEMINI_MCP_URL: 'https://gemini.example/mcp' }
+  const env = { ...resend, ALERT_DB: 'x.db', HOST: '0.0.0.0', PORT: '8080', MONITOR_URL: 'https://monitor.example/ping', CLAUDE_BIN: '/opt/claude', GEMINI_MCP_URL: 'https://gemini.example/mcp',
+    PUBLIC_URL: 'https://alert.example', REDIRECT_HOSTS: 'b.example', CLIENT_IP_HEADER: 'X-IP', RESEND_PUBLIC_SEGMENT_ID: 'segment-2',
+    TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET: 't-123', SIGNUP_OPEN: '0' }
   expect(readSettings(env)).toEqual({
     dbPath: 'x.db', host: '0.0.0.0', port: 8080, mailMode: 'resend', mailFrom: 'Alert <alert@example.com>', ownerEmail: 'owner@example.com',
     resendApiKey: 'k-123', resendDomainId: 'domain-1', resendSegmentId: 'segment-1', monitorUrl: 'https://monitor.example/ping',
-    claudeBin: '/opt/claude', geminiMcpUrl: 'https://gemini.example/mcp',
+    claudeBin: '/opt/claude', geminiMcpUrl: 'https://gemini.example/mcp', publicUrl: 'https://alert.example', redirectHosts: ['b.example'],
+    clientIpHeader: 'x-ip', publicSegmentId: 'segment-2', turnstileSiteKey: 'site', turnstileSecret: 't-123', signupOpen: false, signupHeld: false,
   })
 })
 
@@ -57,13 +60,15 @@ test('the example file reads like an empty environment', () => {
   expect(readSettings(example)).toEqual(readSettings({}))
   // No sender that Resend would refuse.
   expect(() => readSettings({ ...resend, ...example, MAIL_MODE: 'resend' })).toThrow(/MAIL_FROM/)
-  expect(Object.keys(example).sort()).toEqual(['ALERT_DB', 'CLAUDE_BIN', 'GEMINI_MCP_URL', 'HOST', 'MAIL_FROM', 'MAIL_MODE', 'MONITOR_URL',
-    'OWNER_EMAIL', 'PORT', 'RESEND_API_KEY', 'RESEND_DOMAIN_ID', 'RESEND_SEGMENT_ID'])
+  expect(Object.keys(example).sort()).toEqual(['ALERT_DB', 'CLAUDE_BIN', 'CLIENT_IP_HEADER', 'GEMINI_MCP_URL', 'HOST', 'MAIL_FROM', 'MAIL_MODE', 'MONITOR_URL',
+    'OWNER_EMAIL', 'PORT', 'PUBLIC_URL', 'REDIRECT_HOSTS', 'RESEND_API_KEY', 'RESEND_DOMAIN_ID', 'RESEND_PUBLIC_SEGMENT_ID', 'RESEND_SEGMENT_ID',
+    'SIGNUP_OPEN', 'TURNSTILE_SECRET', 'TURNSTILE_SITE_KEY'])
 })
 
 test('keys, secret addresses and ids are secrets, the sender is not', () => {
-  const settings = readSettings({ ...resend, MONITOR_URL: 'https://monitor.example/ping', GEMINI_MCP_URL: 'https://gemini.example/mcp' })
-  expect(secretsOf(settings).sort()).toEqual(['domain-1', 'https://gemini.example/mcp', 'https://monitor.example/ping', 'k-123', 'owner@example.com', 'segment-1'])
+  const settings = readSettings({ ...resend, MONITOR_URL: 'https://monitor.example/ping', GEMINI_MCP_URL: 'https://gemini.example/mcp',
+    RESEND_PUBLIC_SEGMENT_ID: 'segment-2', TURNSTILE_SITE_KEY: 'site', TURNSTILE_SECRET: 't-123' })
+  expect(secretsOf(settings).sort()).toEqual(['domain-1', 'https://gemini.example/mcp', 'https://monitor.example/ping', 'k-123', 'owner@example.com', 'segment-1', 'segment-2', 't-123'])
   expect(secretsOf(readSettings({}))).toEqual([])
 })
 
@@ -150,4 +155,27 @@ test('CLAUDE_BIN with a slash must be absolute, and the error does not show it',
   expect(readSettings({ CLAUDE_BIN: 'claude-next' }).claudeBin).toBe('claude-next')
   expect(readSettings({ CLAUDE_BIN: '/opt/bin/claude' }).claudeBin).toBe('/opt/bin/claude')
   expect(readSettings({ CLAUDE_BIN: '' }).claudeBin).toBe('')
+})
+
+const OPEN = {
+  SIGNUP_OPEN: '1', PUBLIC_URL: 'https://alert.example.com/', TURNSTILE_SITE_KEY: 'k', TURNSTILE_SECRET: 's',
+  MAIL_MODE: 'resend', MAIL_FROM: 'f', OWNER_EMAIL: 'o', RESEND_API_KEY: 'k', RESEND_DOMAIN_ID: 'd', RESEND_SEGMENT_ID: 'list', RESEND_PUBLIC_SEGMENT_ID: 'list',
+}
+
+test('sign-up is closed unless asked for, and needs its settings only when open', () => {
+  expect(readSettings({})).toMatchObject({ signupOpen: false, signupHeld: false, publicUrl: '', redirectHosts: [], clientIpHeader: '' })
+  expect(() => readSettings({ SIGNUP_OPEN: '1' })).toThrow('Missing settings: PUBLIC_URL, TURNSTILE_SITE_KEY, TURNSTILE_SECRET')
+  expect(() => readSettings({ ...OPEN, RESEND_PUBLIC_SEGMENT_ID: '' })).toThrow('Missing settings: RESEND_PUBLIC_SEGMENT_ID')
+  expect(() => readSettings({ SIGNUP_OPEN: 'yes' })).toThrow('SIGNUP_OPEN must be 0 or 1')
+  expect(readSettings({ ...OPEN, REDIRECT_HOSTS: 'Alerts.example.com, b.example', CLIENT_IP_HEADER: 'X-IP' })).toMatchObject({
+    signupOpen: true, publicUrl: 'https://alert.example.com', redirectHosts: ['alerts.example.com', 'b.example'], clientIpHeader: 'x-ip',
+  })
+})
+
+test('signup stays closed while alerts go to another list', () => {
+  expect(readSettings({ ...OPEN, RESEND_SEGMENT_ID: 'trial' })).toMatchObject({ signupOpen: false, signupHeld: true })
+})
+
+test.each(['alert.example.com', 'https://alert.example.com/page', 'javascript:alert(1)', 'https://a@alert.example.com'])('PUBLIC_URL can not be %s', url => {
+  expect(() => readSettings({ PUBLIC_URL: url })).toThrow('PUBLIC_URL must be')
 })

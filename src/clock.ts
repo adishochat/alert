@@ -5,6 +5,17 @@ export const systemClock: Clock = { now: () => Date.now() }
 
 export const MINUTE = 60_000, HOUR = 3_600_000
 
+// What `work` gives, or `otherwise` if that takes longer. The work itself goes on.
+export async function within<T>(ms: number, work: Promise<T>, otherwise: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<T>(resolve => { timer = setTimeout(resolve, ms, otherwise) })
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const israel = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 export function hhmm(at: number): string {
