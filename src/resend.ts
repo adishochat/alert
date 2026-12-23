@@ -29,19 +29,31 @@ export interface Resend {
   segmentSize(id: string): Promise<number>          // stops counting at 100
 }
 
+// The list of subscribers. The account may hold other contacts too: what lists or counts says which it means.
+export interface ContactList {
+  createContact(email: string, segmentId: string): Promise<void>
+  resubscribe(email: string): Promise<void>
+  addToSegment(email: string, segmentId: string): Promise<void>
+  removeContact(id: string): Promise<void>
+  // One page of a segment's contacts, after the one with this id.
+  contactsIn(segmentId: string, after: string | null): Promise<{ contacts: { id: string; email: string; unsubscribed: boolean }[]; more: boolean }>
+  contactsUsed(): Promise<number>                   // in the whole account, which is what the free plan limits
+}
+
 type Answer = Record<string, unknown>
 interface Request<T> {
   what: string                                      // for the error
   path: string
-  post?: object                                     // the body of a POST; without it the request is a GET
+  method?: 'PATCH' | 'DELETE'
+  post?: object                                     // the body; without it and a method, the request is a GET
   headers?: Record<string, string>
   read: (answer: Answer) => T | undefined           // undefined = the answer can't be used
 }
 
-export function makeResend(apiKey: string, fetchImpl: typeof fetch = fetch): Resend {
-  async function exchange<T>({ what, path, post, headers, read }: Request<T>, signal: AbortSignal): Promise<T> {
+export function makeResend(apiKey: string, fetchImpl: typeof fetch = fetch): Resend & ContactList {
+  async function exchange<T>({ what, path, method, post, headers, read }: Request<T>, signal: AbortSignal): Promise<T> {
     const response = await fetchImpl(API + path, {
-      method: post ? 'POST' : 'GET',
+      method: method ?? (post ? 'POST' : 'GET'),
       headers: {
         Authorization: `Bearer ${apiKey}`, 'User-Agent': 'alert', ...(post && { 'Content-Type': 'application/json' }), ...headers,
       },
@@ -120,6 +132,44 @@ export function makeResend(apiKey: string, fetchImpl: typeof fetch = fetch): Res
       what: 'count the contacts', path: `/segments/${encodeURIComponent(id)}/contacts?limit=100`,
       read: ({ data }) => Array.isArray(data) ? data.length : undefined,
     }),
+    async createContact(email, segmentId) {
+      await ask({
+        what: 'create the contact', path: '/contacts', post: { email, unsubscribed: false, segments: [{ id: segmentId }] }, read: idOf,
+      })
+    },
+    async resubscribe(email) {
+      await ask({
+        what: 'subscribe the contact again', path: `/contacts/${encodeURIComponent(email)}`, method: 'PATCH', post: { unsubscribed: false },
+        read: done,
+      })
+    },
+    async addToSegment(email, segmentId) {
+      await ask({
+        what: 'add the contact to the list', path: `/contacts/${encodeURIComponent(email)}/segments/${encodeURIComponent(segmentId)}`,
+        post: {}, read: done,
+      })
+    },
+    async removeContact(id) {
+      await ask({ what: 'remove the contact', path: `/contacts/${encodeURIComponent(id)}`, method: 'DELETE', read: done })
+    },
+    contactsIn: (segmentId, after) => ask({
+      what: 'list the contacts',
+      path: `/segments/${encodeURIComponent(segmentId)}/contacts?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`,
+      read({ data, has_more: more }) {
+        if (!Array.isArray(data)) return undefined
+        const contacts = data.flatMap(({ id, email, unsubscribed }) =>
+          filled(id) && filled(email) && typeof unsubscribed === 'boolean' ? [{ id, email, unsubscribed }] : [])
+        // One that can't be read would end the pages early, or be passed over in silence.
+        return contacts.length === data.length ? { contacts, more: more === true } : undefined
+      },
+    }),
+    contactsUsed: () => ask({
+      what: 'read the usage', path: '/usage',
+      read({ contacts }) {
+        const used = (contacts as { used?: unknown } | null | undefined)?.used
+        return typeof used === 'number' && Number.isFinite(used) ? used : undefined
+      },
+    }),
   }
 }
 
@@ -127,6 +177,8 @@ const unclear = (what: string) => new ResendError(null, `could not ${what}: no c
 
 const filled = (value: unknown) => typeof value === 'string' && value !== '' ? value : undefined
 const idOf = ({ id }: Answer) => filled(id)
+// What these answer isn't used, and the status already said that it worked.
+const done = () => true
 
 // Anything but an object counts as one with no fields.
 function parse(text: string): Answer {

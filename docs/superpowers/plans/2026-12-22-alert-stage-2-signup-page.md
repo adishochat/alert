@@ -74,7 +74,7 @@ export class Subscribers {
 }
 ```
 
-- [ ] **Step 1: Write the failing tests** with a fake `Resend`.
+- [x] **Step 1: Write the failing tests** with a fake `Resend`.
 
 ```ts
 test('a new address is created in the public segment', …)
@@ -86,9 +86,9 @@ test('tidy removes only unsubscribed contacts, over several pages', …)
 test('an error never contains the address', …)
 ```
 
-- [ ] **Step 2: Run `npx vitest run test/subscribers.test.ts`.** Expected: FAIL, no module.
-- [ ] **Step 3: Implement.** `add` always looks the contact up first, because Resend's documentation doesn't say what creating an existing contact does. The free plan counts every contact, also those who unsubscribed, so `tidy` runs once a day to free their places. It never removes `OWNER_EMAIL`, because the daily check in stage 1 looks for it. The settings above are required only when `SIGNUP_OPEN=1`.
-- [ ] **Step 4: Run the tests again (expected: PASS) and commit** with the message `manage the public list`.
+- [x] **Step 2: Run `npx vitest run test/subscribers.test.ts`.** Expected: FAIL, no module.
+- [x] **Step 3: Implement.** `add` always looks the contact up first, because Resend's documentation doesn't say what creating an existing contact does. The free plan counts every contact, also those who unsubscribed, so `tidy` runs once a day to free their places. It never removes `OWNER_EMAIL`, because the daily check in stage 1 looks for it. The settings above are required only when `SIGNUP_OPEN=1`.
+- [x] **Step 4: Run the tests again (expected: PASS) and commit** with the message `manage the public list`.
 
 ---
 
@@ -140,7 +140,7 @@ export function statusLine(healthy: boolean, lastReadAt: number | null, now: num
 | The person check failed | `לא הצלחנו לוודא שזו לא תוכנה. אפשר לנסות שוב.` |
 | Status, other times | `לפני שנייה` · `לפני דקה` · `לפני 2 דקות` |
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test.each(versions)('%s shows its strings and no other version\'s', …)
@@ -152,8 +152,8 @@ test('the page is lang="he" dir="rtl", and the input has a label', …)
 test('the page script turns the status red after two failed readings', …)    // run the script's exported function with a fake fetch
 ```
 
-- [ ] **Step 2: Run `npx vitest run test/page.test.ts`.** Expected: FAIL, no module.
-- [ ] **Step 3: Implement.** Order from top to bottom: title and lead, status, the version's card, sample, the two lists, a wave, the "what to know" band. One column of at most 480px, cards with 14px corners, inputs and buttons 48px high, system fonts, visible focus. A small script reads `/status.json` every 15 seconds. The form works through a normal POST. Colours follow the device:
+- [x] **Step 2: Run `npx vitest run test/page.test.ts`.** Expected: FAIL, no module.
+- [x] **Step 3: Implement.** Order from top to bottom: title and lead, status, the version's card, sample, the two lists, a wave, the "what to know" band. One column of at most 480px, cards with 14px corners, inputs and buttons 48px high, system fonts, visible focus. A small script reads `/status.json` every 15 seconds. The form works through a normal POST. Colours follow the device:
 
 | | Light | Dark |
 |---|---|---|
@@ -164,7 +164,7 @@ test('the page script turns the status red after two failed readings', …)    /
 | down text | `#D70015` | `#FF6961` |
 | bottom band, background / text / secondary | `#1F4E5F` / `#EAF2F2` / `#b9d3d8` | `#143a46` / `#EAF2F2` / `#b9d3d8` |
 
-- [ ] **Step 4: Run the tests again (expected: PASS) and commit** with the message `add the sign-up page`.
+- [x] **Step 4: Run the tests again (expected: PASS) and commit** with the message `add the sign-up page`.
 - [ ] **Step 5: Owner: look at every version,** on a phone and a computer, light and dark, and approve or change the new strings. Give the owner screenshots of all eight versions plus "down".
 
 ---
@@ -201,7 +201,7 @@ Table `pending`: `token_hash` (primary key), `email` (nullable), `created_at`, `
 
 **No lookup at sign-up.** `request` never checks whether the address is subscribed. It sends the same email either way, so neither the answer nor its timing gives anything away. Confirming twice does no harm.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test('a request stores a hash and emails the link', …)           // the raw token is nowhere in the database
@@ -223,9 +223,9 @@ test('the confirmation email has the approved copy', …)
   // 'הקישור תקף ל-48 שעות. אם לא נרשמת, אפשר להתעלם מהמייל הזה ולא יישלח דבר נוסף.'; no unsubscribe link
 ```
 
-- [ ] **Step 2: Run `npx vitest run test/signup.test.ts test/email.test.ts`.** Expected: FAIL.
-- [ ] **Step 3: Implement.** The email is tried three times, after 0, 2 and 10 seconds, with the idempotency key `confirm/<token hash>`. The daily count is kept in `store.setValue`, so a restart doesn't reset it.
-- [ ] **Step 4: Run the tests again (expected: PASS) and commit** with the message `add sign-up with confirmation`.
+- [x] **Step 2: Run `npx vitest run test/signup.test.ts test/email.test.ts`.** Expected: FAIL.
+- [x] **Step 3: Implement.** The email is tried three times, after 0, 2 and 10 seconds, with the idempotency key `confirm/<token hash>`. The daily count is kept in `store.setValue`, so a restart doesn't reset it.
+- [x] **Step 4: Run the tests again (expected: PASS) and commit** with the message `add sign-up with confirmation`.
 
 ---
 
@@ -256,7 +256,7 @@ export function webRoutes(deps: { settings: Settings; signup: Signup; health: ()
 | `GET /status.json` | `{"healthy":true,"lastReadSecondsAgo":12}` and nothing else |
 | any address on a host in `REDIRECT_HOSTS` (`alerts.shochat.app`) | 301 to the same path on `PUBLIC_URL` |
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test('the sixth sign-up from one IP within an hour gets 429 and the tryAgain version', …)
@@ -273,10 +273,10 @@ test('every page has the safety headers', …)
 test('no log line contains an address or a token', …)      // run a whole sign-up and search the captured log
 ```
 
-- [ ] **Step 2: Run `npx vitest run test/routes.test.ts test/turnstile.test.ts`.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Turnstile: POST `secret`, `response` and `remoteip` to `https://challenges.cloudflare.com/turnstile/v0/siteverify`. IP counts live in memory only. `README.md` explains the new settings, and that `CLIENT_IP_HEADER` may be set only when a proxy you control sets that header.
-- [ ] **Step 4: Run `npx vitest run && npm run typecheck` (expected: all pass) and commit** with the message `serve the sign-up page`.
-- [ ] **Step 5: Try it in a browser in log mode** with Cloudflare's published test keys (site key `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`). Sign up, take the link from the log-mode mail output, open it, and press the button. Expected: `sent`, `confirm`, `ok`.
+- [x] **Step 2: Run `npx vitest run test/routes.test.ts test/turnstile.test.ts`.** Expected: FAIL.
+- [x] **Step 3: Implement.** Turnstile: POST `secret`, `response` and `remoteip` to `https://challenges.cloudflare.com/turnstile/v0/siteverify`. IP counts live in memory only. `README.md` explains the new settings, and that `CLIENT_IP_HEADER` may be set only when a proxy you control sets that header.
+- [x] **Step 4: Run `npx vitest run && npm run typecheck` (expected: all pass) and commit** with the message `serve the sign-up page`.
+- [x] **Step 5: Try it in a browser in log mode** with Cloudflare's published test keys (site key `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`). Sign up, take the link from the log-mode mail output, open it, and press the button. Expected: `sent`, `confirm`, `ok`.
 
 ---
 
@@ -309,6 +309,6 @@ test('no log line contains an address or a token', …)      // run a whole sign
 Two known risks stay open and block nothing: Telegram could block the server, and Claude could be limited under its plan's terms. If Claude has to stop, set its dial to 0 in `config/judge.json` and Gemini judges alone.
 
 - [ ] **Step 2: Keep sign-up closed while alerts go to another list.** In `test/settings.test.ts`: `signup stays closed while alerts go to another list` → `readSettings` with `SIGNUP_OPEN=1` and different `RESEND_SEGMENT_ID` and `RESEND_PUBLIC_SEGMENT_ID` gives `signupOpen: false`. The service logs why. Run it, see it fail, implement it, run `npx vitest run` (expected: all pass), and commit with the message `keep sign-up closed until alerts use the public list`.
-- [ ] **Step 3: Owner: move the alerts to the public list first.** Add your own address to the `public` segment, set `RESEND_SEGMENT_ID` to it, and restart. Only you are on it, so nothing else changes. Check: `npm run test-alert`, run with your OK, arrives.
+- [x] **Step 3: Owner: move the alerts to the public list first.** Add your own address to the `public` segment, set `RESEND_SEGMENT_ID` to it, and restart. Only you are on it, so nothing else changes. Check: `npm run test-alert`, run with your OK, arrives.
 - [ ] **Step 4: Owner: set `SIGNUP_OPEN=1` and restart.** Sign up with a second address of your own, confirm it, and run `npm run test-alert`: both get it. Do it at once, because the command refuses a list of more than two. Then unsubscribe the second one, look at Resend's page, and sign up again. Check: each step shows its page, and in Resend the second address is subscribed again.
 - [ ] **Step 5: Watch the first week.** Each day, look at the number of subscribers, the confirmations used, and Resend's complaint and bounce numbers. **Going back is one setting:** `SIGNUP_OPEN=0` closes sign-up, and `RESEND_SEGMENT_ID` set back to `trial` sends alerts only to the owner.

@@ -1,4 +1,4 @@
-# Decisions made while building stage 1
+# Decisions made while building
 
 The [design](superpowers/specs/2026-12-22-alert-design.md) says what the service does. These are the choices it left open, made without asking the
 owner first. Each says what it costs if it turns out wrong, so it can be changed.
@@ -53,6 +53,18 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | A failing database makes the service unhealthy | alerts can be lost | none known |
 | A second copy of the program ends before it sends anything | it could send an alert twice | none known |
 
+## The sign-up page
+
+| Decision | Why | If it's wrong |
+|---|---|---|
+| Sign-up closes at 990 contacts, counted over the whole Resend account | over 1,000 Resend refuses every broadcast, so nobody would get alerts | up to 10 people fewer |
+| When the count can't be read, the last known one stands; with none, sign-up goes on | a short outage of Resend would close the page | the list could pass the limit, only if Resend can't be read for long |
+| A slow Resend gives "something went wrong" after 6 seconds, and the work goes on | the web server cuts a request off after 10 | someone presses twice; nobody is added twice |
+| 5 sign-ups an hour from one IP address; an IPv6 network counts as one | stops one machine from using up the day's emails | an office or a mobile network that shares one address is held up; `SIGNUPS_PER_IP` |
+| Bad addresses aren't counted, and are refused before the person check | a typing mistake shouldn't use up a try | none known |
+| Without an answer from Cloudflare nobody can sign up | else breaking the check would open the page to programs | no sign-up while Cloudflare is down |
+| The fourth email to one address in a day isn't sent, and the page doesn't say so | saying so would tell strangers that the address is in use | someone waits for a mail that doesn't come |
+
 ## The replay
 
 | Decision | Why | If it's wrong |
@@ -78,6 +90,5 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 - Posts with only a picture cost a few extra requests. Some channels' "N comments" line stays at the end of a post.
 - An `<` inside a quoted attribute of a page would leave a scrap of text; not seen on real pages. A cut inside a very long emoji can end on an
   invisible joiner.
-- Tests: one in `store.test.ts` asserts nothing; none runs older code on a newer database, which is needed before the second migration; some
-  reach into the database directly; SQLite prints a warning.
+- Tests: one in `store.test.ts` asserts nothing; some reach into the database directly; SQLite prints a warning.
 - `scripts/server-check.sh` lets a few oddly named variables of the service through. Harmless.

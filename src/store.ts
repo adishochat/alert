@@ -37,6 +37,9 @@ export interface EmailRow {
   state: EmailState; broadcastId: string | null; createdAt: number; sentAt: number | null; attempts: number
 }
 
+// Someone who asked to join and got a link.
+export interface PendingRow { tokenHash: string; email: string | null; createdAt: number; confirmedAt: number | null }
+
 const KEPT = 90 * 24 * HOUR
 
 // Only add to this list, and only tables or nullable columns: a rollback runs older code on the newer database.
@@ -74,6 +77,11 @@ const MIGRATIONS = [`
   ) STRICT;
   CREATE INDEX calls_engine ON calls (engine, at);
   CREATE TABLE stored ("key" TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+`, `
+  CREATE TABLE pending (
+    tokenHash TEXT PRIMARY KEY, email TEXT,   -- null once it was confirmed: from then on only Resend has it
+    createdAt INTEGER NOT NULL, confirmedAt INTEGER
+  ) STRICT;
 `]
 
 // Columns are named like the fields, so a row needs only its booleans turned back.
@@ -271,6 +279,28 @@ export class Store {
   setValue(key: string, value: string | null): void {
     if (value === null) this.run('DELETE FROM stored WHERE "key" = ?', key)
     else this.run('INSERT INTO stored ("key", value) VALUES (?, ?) ON CONFLICT ("key") DO UPDATE SET value = excluded.value', key, value)
+  }
+
+  addPending(tokenHash: string, email: string, createdAt: number): void {
+    this.insert('pending', { tokenHash, email, createdAt, confirmedAt: null })
+  }
+
+  pending(tokenHash: string): PendingRow | null {
+    const row = this.get('SELECT * FROM pending WHERE tokenHash = ?', tokenHash)
+    return row ? { ...row } as PendingRow : null
+  }
+
+  countPending(email: string, since: number): number {
+    return this.get('SELECT count(*) AS n FROM pending WHERE lower(email) = lower(?) AND createdAt > ?', email, since)!.n
+  }
+
+  // All links sent to this address count as used, so that it isn't kept here for the others.
+  confirmPending(email: string, confirmedAt: number): void {
+    this.run('UPDATE pending SET email = NULL, confirmedAt = ? WHERE lower(email) = lower(?)', confirmedAt, email)
+  }
+
+  deletePending(upTo: number): void {
+    this.run('DELETE FROM pending WHERE createdAt <= ?', upTo)
   }
 
   prune(now: number): void {

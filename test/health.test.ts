@@ -695,6 +695,24 @@ describe('notice', () => {
     expect(resend.mails.map(m => m.text)).toEqual(['first', 'second'])
   })
 
+  test('confirmations-cap recovers with the next UTC day, list-full after a week', async () => {
+    await health.notice('confirmations-cap', 'cap 1')
+    await health.notice('list-full', 'full 1')
+    vi.setSystemTime(Date.parse('2026-12-22T23:59:00Z'))
+    await health.minute()
+    await health.notice('confirmations-cap', 'too soon')
+    vi.setSystemTime(Date.parse('2026-12-23T00:00:00Z'))
+    await health.minute()
+    await health.notice('confirmations-cap', 'cap 2')
+    vi.setSystemTime(NOW + 7 * DAY - MINUTE)
+    await health.minute()
+    await health.notice('list-full', 'too soon')
+    vi.setSystemTime(NOW + 7 * DAY)
+    await health.minute()
+    await health.notice('list-full', 'full 2')
+    expect(resend.mails.map(m => m.text)).toEqual(['cap 1', 'full 1', 'cap 2', 'full 2'])
+  })
+
   test('a store that throws stops neither the service nor makes a notice repeat', async () => {
     const write = vi.spyOn(store, 'setValue').mockImplementation(() => { throw new Error('disk full') })
     await health.notice('email-cap', 'text')
