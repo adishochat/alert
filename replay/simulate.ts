@@ -65,10 +65,23 @@ export class Answers {
     }
   }
 
+  // The last answers. A doubtful one is asked for once more, if the command does that.
   readonly ask: Ask = async (name, input) => {
     const key = this.keyOf(name, input), old = this.saved.get(key)
-    const { sleep = realSleep, askAgain } = this.o
-    if (old && !(askAgain && !this.done.has(key) && doubtsAbout(name, input, old).length)) return old
+    if (old && !(this.o.askAgain && !this.done.has(key) && doubtsAbout(name, input, old).length)) return old
+    const answer = await this.askNow(key, name, input, old)
+    this.done.add(key)
+    return answer
+  }
+
+  // The first answers, as if nothing had been asked again.
+  readonly askFirst: Ask = async (name, input) => {
+    const key = this.keyOf(name, input)
+    return this.first.get(key) ?? this.askNow(key, name, input)
+  }
+
+  private async askNow(key: string, name: EngineName, input: string, old?: Saved): Promise<Saved> {
+    const { sleep = realSleep } = this.o
     const failed = this.failedTries(key)
     // A doubtful answer never takes the place of another.
     const settle = (answer: Saved): Saved => {
@@ -78,7 +91,7 @@ export class Answers {
       }
       this.append({ key, engine: name, ...answer })
       this.keep(key, answer)
-      this.done.add(key)
+      this.failed.delete(key)
       return answer
     }
     for (let tries = 1; ; tries++) {
@@ -109,13 +122,6 @@ export class Answers {
         if (old && !isRefused) this.leave(key, name)
       }
     }
-  }
-
-  // As if nothing had been asked again.
-  readonly askFirst: Ask = async (name, input) => {
-    const first = this.first.get(this.keyOf(name, input))
-    if (!first) throw new NoAnswer('This question came up only with the new answers.')
-    return first
   }
 
   private keep(key: string, answer: Saved): void {
@@ -295,7 +301,7 @@ export interface Run {
   doubtful: Set<Saved>                                       // the answers with a problem, or two
   replaced: Record<EngineName, Set<string>>                  // the questions whose first answer another took the place of
   stopped: { at: number; why: string } | null
-  // The same run with the first answers only, where some were replaced. It ends at the first question that has none.
+  // The same run with the first answers only, where some were replaced.
   first?: Run
 }
 

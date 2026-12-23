@@ -22,14 +22,17 @@ const USAGE = `Use one of:
   npm run replay -- full --max-calls <n>               run the whole span; run it again to go on
   npm run replay -- score                              print the results, without any call
   npm run replay -- find "<text>"                      search the downloaded posts
-Without --max-calls, cases and full use the saved answers only. With --ask-again too, they ask once more the questions whose
-answer is doubtful: it couldn't be read, had entries dropped, or needed more tries than the service makes. What failed on the
-first answers stays a fail.`
+Without --max-calls, cases and full use the saved answers only. With --ask-again too, they first run to the end, and then ask
+once more the questions whose answer is doubtful: it couldn't be read, had entries dropped, or needed more tries than the
+service makes. What failed on the first answers stays a fail.`
 
 const GROUP_MINUTES = 10
 // What a call takes, for counting how many a run needs.
 const USUAL_MS = { claude: 4_000, gemini: 15_000 }
 const SHOWN = 160
+
+interface Window { name: string; span: Span }
+const hasReplaced = ({ replaced }: Run) => replaced.claude.size + replaced.gemini.size > 0
 
 interface Deps {
   dir: string; sources: Source[]; config: JudgeConfig; cases: Cases; instructions: Record<EngineName, string>
@@ -54,33 +57,41 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
     const run = async (config: JudgeConfig): Promise<Run> => {
       const runWith = (ask: Ask) => simulate({ posts, span, sources, config, ask, ...(isFull ? { groupMinutes: GROUP_MINUTES } : {}) })
       const last = await runWith(ask)
-      return askFirst && last.replaced.claude.size + last.replaced.gemini.size ? { ...last, first: await runWith(askFirst) } : last
+      return askFirst && hasReplaced(last) ? { ...last, first: await runWith(askFirst) } : last
     }
     return { both: await run(base), claude: await run(onlyEngine('claude', base)), gemini: await run(onlyEngine('gemini', base)) }
   }
 
-  async function answered(name: string, span: Span, isFull: boolean, ask: Ask): Promise<string | null> {
-    const result = await runSets(span, isFull, ask)
-    if (Array.isArray(result)) {
-      print(`${name}: MISSING, ${result.length ? `not downloaded: ${result.join(', ')}` : 'no posts in this window'}`)
-      return 'Some posts are missing. Get them with: npm run replay -- fetch'
+  // Runs these windows, and prints how far each one got.
+  async function runEach(windows: Window[], isFull: boolean, ask: Ask, note = '') {
+    const ran: { window: Window; runs: Runs }[] = [], why = new Set<string>()
+    for (const window of windows) {
+      const { name, span } = window, result = await runSets(span, isFull, ask)
+      if (Array.isArray(result)) {
+        print(`${name}: MISSING, ${result.length ? `not downloaded: ${result.join(', ')}` : 'no posts in this window'}`)
+        continue
+      }
+      const stops = SETS.flatMap(set => result[set].stopped ? [{ set, ...result[set].stopped }] : [])
+      print(`${name}${note}: ${stops.length ? stops.map(({ set, at }) => `${set} stopped at ${moment(at)}`).join(', ') : 'finished'}`)
+      for (const stop of stops) why.add(stop.why)
+      ran.push({ window, runs: result })
     }
-    const stops = SETS.flatMap(set => result[set].stopped ? [{ set, ...result[set].stopped }] : [])
-    print(`${name}: ${stops.length ? stops.map(({ set, at }) => `${set} stopped at ${moment(at)}`).join(', ') : 'finished'}`)
-    return [...new Set(stops.map(stop => stop.why))].join('\n') || null
+    return { ran, why: [...why] }
   }
 
-  async function runAnd(windows: { name: string; span: Span }[], isFull: boolean): Promise<boolean> {
+  async function runAnd(windows: Window[], isFull: boolean): Promise<boolean> {
     const answers = answersWith(maxCalls, askAgain ? [command, ...names].join(' ') : undefined)
-    const why = new Set<string>()
-    for (const { name, span } of windows) {
-      const left = await answered(name, span, isFull, answers.ask)
-      if (left) why.add(left)
-    }
+    // To the end with the first answers, before any is replaced. What fails on them can't be known otherwise.
+    const { ran, why } = await runEach(windows, isFull, answers.askFirst)
+    if (!why.length) {
+      const again = ran.filter(({ runs }) => SETS.some(set => hasReplaced(runs[set]) || (askAgain && runs[set].doubtful.size)))
+      why.push(...(await runEach(again.map(({ window }) => window), isFull, answers.ask, ', with new answers')).why)
+    } else if (askAgain) why.push('No question was asked again: that comes once the run on the first answers has reached its end.')
+    if (ran.length < windows.length) why.push('Some posts are missing. Get them with: npm run replay -- fetch')
     print(`New calls: claude ${answers.made.claude}, gemini ${answers.made.gemini}. See the results with: npm run replay -- score`)
-    if (why.size) print(`Not finished. ${[...why].join('\n')}`)
+    if (why.length) print(`Not finished. ${why.join('\n')}`)
     else answers.finished()
-    return !why.size
+    return !why.length
   }
 
   function answersWith(maxCalls: number, askAgain?: string): Answers {

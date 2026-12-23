@@ -693,6 +693,24 @@ describe('asking again', () => {
       expect(replaced).toEqual({ claude: new Set([input]), gemini: new Set() })
   })
 
+  test.each(DOUBTFUL)('the first answers are finished first, and then also a new one that was %s is asked again', async (kind, spoil) => {
+    add('ירי', 5)
+    spoil()
+    const given = again()
+    const first = () => simulate({ posts, span: window, sources: SOURCES, config: only, ask: given.askFirst })
+    const before = await first()
+    expect(before).toMatchObject({ stopped: null, problems: [{ kind }] })
+    expect(await first()).toEqual(before)
+    const calls = claude.inputs.length
+    claude.answer = FakeEngine.prototype.answer
+    claude.judge = attack
+    expect(await run(window, given, only)).toMatchObject({ stopped: null, problems: [] })
+    expect(claude.inputs.length).toBe(calls + 1)
+    // The first run is still what it was, also when it's read from the file.
+    for (const { askFirst } of [given, answers(0)])
+      expect((await simulate({ posts, span: window, sources: SOURCES, config: only, ask: askFirst })).problems).toEqual(before.problems)
+  })
+
   test('an answer that is new in this run is not asked for again', async () => {
     add('ירי', 5)
     claude.judge = dropping('ירי')
@@ -839,10 +857,11 @@ describe('score', () => {
     expect(twice(quiet, quiet)).toEqual(['pass', 'fail'])
     expect(twice(doubtful, quiet)).toEqual(['pass', 'fail'])
     expect(twice({ ...alert, problems: doubtful.problems }, alert)).toEqual(['fail', 'pass'])
-    // The first answers can end early. That is no fail, but what they show up to there counts.
-    expect(twice({ ...quiet, ...ended }, quiet)).toEqual(['pass', 'fail'])
-    expect(twice({ ...quiet, ...ended }, alert)).toEqual(['fail', 'pass'])
+    // While the run on the first answers hasn't reached its end, nothing passes that could still fail there.
+    expect(twice({ ...quiet, ...ended }, quiet)).toEqual(['unfinished', 'fail'])
+    expect(twice({ ...quiet, ...ended }, alert)).toEqual(['fail', 'unfinished'])
     expect(twice({ ...alert, ...ended }, quiet)).toEqual(['fail', 'fail'])
+    expect(twice({ ...alert, ...ended }, alert)).toEqual(['fail', 'pass'])
     expect(twice(quiet, { ...quiet, ...ended })).toEqual(['unfinished', 'fail'])
   })
 
@@ -857,7 +876,7 @@ describe('score', () => {
     }
     for (const first of [alert, ended]) expect(middle(mustNot, first, quiet)).toEqual([{ name: 'y', sure: 90 }, { cases: 1 }])
     expect(middle(send('a/1'), quiet, alert)).toEqual([{ name: 'x', sure: 0 }, { cases: 1 }])
-    expect(middle(send('a/1'), { ...quiet, stopped: ended.stopped }, alert)).toEqual([{ name: 'x', sure: 90 }, { cases: 1 }])
+    expect(middle(send('a/1'), { ...quiet, stopped: ended.stopped }, alert)).toEqual([{ cases: 0 }])
   })
 
   test('the whole span has the higher number of events, and lists what either result sent', async () => {
@@ -879,6 +898,10 @@ describe('score', () => {
     expect(told({ ...found, ...replaced('1', '2'), first: { ...found, ...replaced('1', '3') } })).toContain('; answers replaced: claude 3, gemini 1\n')
     expect(told({ ...many(30), first: many(31) })).toContain('both: 31 events with an email, at most 30 pass: FAIL; failed on the first answers; ')
     expect(told({ ...many(31), first: many(30) })).toContain('both: 31 events with an email, at most 30 pass: FAIL; 0 of ')
+    const stopped = { at: minute(9), why: '' }
+    expect(told({ ...many(30), first: { ...many(2), stopped } }))
+      .toContain('both: 30 events with an email, at most 30 pass: unfinished; the run on the first answers has not ended; stopped at 22 Dec 2026 14:09; ')
+    expect(told({ ...many(30), first: { ...many(31), stopped } })).toContain('at most 30 pass: FAIL; failed on the first answers; ')
   })
 
   test('no email fails a must-send, and passes a must-not', async () => {
@@ -1312,16 +1335,96 @@ describe('the command', () => {
       expect(after).toMatch(/golan, .*\n {2}both {4}pass\n/)                              // none was replaced there
     })
 
-  test('first answers that end early are no fail', async () => {
+  test('a run that was not finished is finished on the first answers, before any is asked again', async () => {
     add('ירי ב', 130.3, 'b')
     add('ירי ג', 130.8, 'b')
     claude.ms = 30 * SECOND
     claude.answer = unread('ירי')
     cases.cases.shift()
-    // The two calls are both for the first post, so the two others were never asked about together.
+    // The two calls are both for the first post. Its next try, a minute on, is a question of its own.
     const [, after] = await askedAgain(() => { claude.answer = FakeEngine.prototype.answer }, { maxCalls: '2' })
-    expect(claude.texts).toEqual([['ירי'], ['ירי ב'], ['ירי ג']])
+    expect(claude.texts).toEqual([['ירי'], ['ירי ב', 'ירי ג'], ['ירי'], ['ירי ב'], ['ירי ג']])
+    expect(after).toMatch(/ {2}claude {2}pass .*answers replaced: claude 1, gemini 0\n/)
     expect(after).toContain(`claude: 0 of 0 must-send pass, 0 fail, 0 not proven; ${PASSED}; `)
+  })
+
+  // Claude's answer about the attack can't be read, and the run stops at the next question.
+  async function missedAndStopped(): Promise<void> {
+    add('ירי ב', 20)
+    save()
+    gemini.judge = () => undefined
+    claude.answer = unread('פיגוע')
+    expect(await command('cases', 'golan', '--max-calls', '2')).toBe(false)
+    expect(claude.texts).toEqual([['פיגוע'], ['פיגוע']])
+    expect(printed.at(-1)).toBe('Not finished. Claude made its 2 new calls. Run the same command again to go on.')
+    expect(await scored()).toMatch(/golan, .*\n(.*\n)*? {2}claude {2}unfinished {2}no email; stopped at 22 Dec 2026 14:20; answers: 1 unreadable/)
+    claude.answer = FakeEngine.prototype.answer
+    claude.inputs = []
+    printed = []
+  }
+
+  test('a must-send that was missed on an unreadable answer stays missed, also when that run had not ended', async () => {
+    await missedAndStopped()
+    expect(await command('cases', 'golan', '--ask-again', '--max-calls', '99')).toBe(true)
+    // The end of the first run, then the attack once more, and what that leads to.
+    expect(claude.texts).toEqual([['ירי ב'], ['פיגוע'], ['ירי ב']])
+    expect(claude.asked.map(input => input.open_events.length)).toEqual([0, 0, 1])
+    expect(printed.filter(line => line.startsWith('golan'))).toEqual(['golan: finished', 'golan, with new answers: finished'])
+    expect(await scored()).toMatch(/ {2}claude {2}FAIL {8}failed on the first answers; no email; .*replaced: claude 1, gemini 0\n/)
+  })
+
+  test('nothing is asked again while the first run can not reach its end', async () => {
+    await missedAndStopped()
+    add('ירי ג', 40)
+    save()
+    const again = (calls: string) => command('cases', 'golan', '--ask-again', '--max-calls', calls)
+    expect(await again('1')).toBe(false)
+    expect(claude.texts).toEqual([['ירי ב']])
+    expect(printed.at(-1)).toBe('Not finished. Claude made its 1 new calls. Run the same command again to go on.\n'
+      + 'No question was asked again: that comes once the run on the first answers has reached its end.')
+    expect(await scored()).toMatch(/ {2}claude {2}unfinished {2}no email; stopped at 22 Dec 2026 14:40; answers: 1 unreadable/)
+    // One more call ends that run, and the next one asks again. Then the new answers can lead to new questions.
+    expect(await again('2')).toBe(false)
+    expect(claude.texts.slice(1)).toEqual([['ירי ג'], ['פיגוע']])
+    expect(printed.at(-1)).toBe('Not finished. Claude made its 2 new calls. Run the same command again to go on.')
+    expect(await scored()).toMatch(/ {2}claude {2}FAIL {8}failed on the first answers; /)
+    expect(await again('2')).toBe(true)
+    expect(claude.texts.slice(3)).toEqual([['ירי ב'], ['ירי ג']])
+    expect(await scored()).toMatch(/ {2}claude {2}FAIL {8}failed on the first answers; /)
+  })
+
+  test('a window without posts does not keep the others from being asked again', async () => {
+    cases.cases[1]!.window = { from: minute(300), to: minute(360) }
+    add('ירי ב', 3)
+    save()
+    claude.judge = dropping('ירי ב')
+    await command('cases', '--max-calls', '99')
+    claude.judge = attack
+    printed = []
+    expect(await command('cases', '--ask-again', '--max-calls', '99')).toBe(false)
+    expect(printed.slice(0, 3)).toEqual(['golan: finished', 'drill: MISSING, no posts in this window', 'golan, with new answers: finished'])
+    expect(await scored()).toMatch(/ {2}claude {2}pass .*replaced: claude 1, gemini 0\n/)
+  })
+
+  // Two windows that begin together share questions.
+  test('an answer replaced in one case leaves the other unfinished until its first run has ended too', async () => {
+    cases.cases[1] = { ...cases.cases[0]!, name: 'long', window: upTo(180) }
+    save()
+    gemini.judge = () => undefined
+    claude.answer = unread('פיגוע')
+    expect(await command('cases', '--max-calls', '2')).toBe(false)
+    expect(printed[0]).toBe('golan: finished')
+    claude.answer = FakeEngine.prototype.answer
+    expect(await command('cases', 'golan', '--ask-again', '--max-calls', '99')).toBe(true)
+    const long = async () => / {2}claude {2}.*/.exec((await scored()).split('\nlong, ')[1]!)![0]
+    expect(await long()).toBe('  claude  unfinished  the run on the first answers has not ended; no email; stopped at 22 Dec 2026 16:10; '
+      + 'answers: 1 unreadable, 0 with dropped entries, 0 late; answers replaced: claude 1, gemini 0')
+    printed = []
+    expect(await command('cases', '--max-calls', '99')).toBe(true)
+    expect(printed.slice(0, 4)).toEqual(
+      ['golan: finished', 'long: finished', 'golan, with new answers: finished', 'long, with new answers: finished'])
+    expect(await long()).toMatch(/^ {2}claude {2}FAIL {8}failed on the first answers; no email; answers: 1 unreadable/)
+    expect(await command('cases')).toBe(true)
   })
 
   test('the whole span keeps an event that only the first answers had', async () => {
