@@ -110,8 +110,22 @@ the reports that sent nothing and why, and how long everything took. It holds ti
 
 ## Replay
 
-The design calls for a replay: running the judge over past posts, as if live, to prove the rules before trusting them.
-**It isn't in the code yet**, so `npm run replay` doesn't work. Until then, treat the dials as untested.
+The replay runs the service's own judging over past posts, in simulated time, to see which past events would have sent an
+email, how fast, and which harmless posts would have sent one by mistake. It can't send mail.
+**It has no results yet**, so treat the dials as untested.
+
+```sh
+npm run replay -- fetch                    # downloads the past posts, about 15 minutes; stops and goes on where it was
+npm run replay -- cases --max-calls 300    # the past events and false alarms in replay/cases.json
+npm run replay -- full --max-calls 300     # every post from 1 Nov to 22 Dec 2026; run it again to go on
+npm run replay -- score                    # what passed and what didn't, without any call
+npm run replay -- find "some words"        # searches the downloaded posts
+```
+
+`cases` and `full` ask your engines, with the same sign-in and free limits as the service. `--max-calls` is the most new
+calls for each engine. Without it nothing is asked. Every answer is saved, so no question is asked twice.
+Run one of them at a time: two would ask the same questions twice.
+The posts and answers stay in `replay/data/`, which git ignores.
 
 ## Development
 

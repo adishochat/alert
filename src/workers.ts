@@ -22,11 +22,20 @@ export interface EngineStatus {
   on: boolean; capped: boolean; lastOkAt: number | null; failingSince: number | null; reason: string | null
 }
 
+// What the waits run on. The replay gives timers of its own, for simulated time.
+export interface Timers {
+  setTimeout(run: () => void, ms: number): NodeJS.Timeout
+  setInterval(run: () => void, ms: number): NodeJS.Timeout
+  clearTimeout(timer: NodeJS.Timeout | undefined): void
+  clearInterval(timer: NodeJS.Timeout | undefined): void
+}
+
 interface Deps {
   store: Store; clock: Clock; config: JudgeConfig; engines: Engine[]
   memory: Omit<MemoryDeps, 'bar' | 'available' | 'askNow'>
   onCapReached: (engine: EngineName) => void
   log?: (event: string, fields?: Record<string, unknown>) => void
+  timers?: Timers
 }
 
 interface Lane {
@@ -46,6 +55,7 @@ interface Question { posts: Post[]; open: EventRow[]; background: Post[]; note: 
 
 export class Workers {
   private deps: Deps
+  private timers: Timers
   private memory: MemoryDeps
   private lanes: Record<EngineName, Lane>
   private running = false
@@ -56,6 +66,7 @@ export class Workers {
 
   constructor(deps: Deps) {
     this.deps = deps
+    this.timers = deps.timers ?? globalThis
     const { config, memory } = deps
     const tellMemoryError = memory.onError ?? (error => this.log('event memory failing', { error }))
     this.memory = {
@@ -72,7 +83,7 @@ export class Workers {
     if (this.running) return
     this.running = true
     this.seen.clear()
-    this.ticking = setInterval(() => {
+    this.ticking = this.timers.setInterval(() => {
       settleClears(this.memory)
       this.decideByWords()
     }, 1000)
@@ -81,10 +92,10 @@ export class Workers {
 
   async stop(): Promise<void> {
     this.running = false
-    clearInterval(this.ticking)
+    this.timers.clearInterval(this.ticking)
     const lanes = Object.values(this.lanes)
     for (const lane of lanes) {
-      clearTimeout(lane.timer)
+      this.timers.clearTimeout(lane.timer)
       lane.calling?.abort(STOPPED)
     }
     await Promise.all(lanes.map(lane => lane.ended))
@@ -166,7 +177,7 @@ export class Workers {
 
   // Starts the engine's next call, or sets its timer for when that may begin. Every change comes here, and nothing polls.
   private look(lane: Lane): void {
-    clearTimeout(lane.timer)
+    this.timers.clearTimeout(lane.timer)
     if (!this.running || lane.calling) return
     let wait: number
     try {
@@ -176,7 +187,7 @@ export class Workers {
       this.trouble('store failing', error, lane.name)
       wait = TROUBLE_PAUSE_MS
     }
-    if (wait > 0 && wait < Infinity) lane.timer = setTimeout(() => this.look(lane), wait)
+    if (wait > 0 && wait < Infinity) lane.timer = this.timers.setTimeout(() => this.look(lane), wait)
   }
 
   // Returns how long to wait before looking again; 0 when a call has begun, and Infinity when there's nothing to wait for.
@@ -315,16 +326,16 @@ export class Workers {
   private async answerInTime(lane: Lane, input: string, calling: AbortController): Promise<CallResult> {
     const { signal } = calling
     const limit = this.deps.config[lane.name].timeoutSeconds * 1000 + GRACE_MS
-    const overdue = setTimeout(() => calling.abort(new EngineError('timeout', 'the engine did not end its call')), limit)
+    const overdue = this.timers.setTimeout(() => calling.abort(new EngineError('timeout', 'the engine did not end its call')), limit)
     const { promise: givenUp, reject } = Promise.withResolvers<never>()
     let giveUp: NodeJS.Timeout | undefined
-    const onAbort = () => { giveUp = setTimeout(() => reject(signal.reason), GRACE_MS) }
+    const onAbort = () => { giveUp = this.timers.setTimeout(() => reject(signal.reason), GRACE_MS) }
     signal.addEventListener('abort', onAbort)
     try {
       return await Promise.race([lane.engine!.ask(input, signal), givenUp])
     } finally {
-      clearTimeout(overdue)
-      clearTimeout(giveUp)
+      this.timers.clearTimeout(overdue)
+      this.timers.clearTimeout(giveUp)
       signal.removeEventListener('abort', onAbort)
     }
   }
