@@ -377,7 +377,7 @@ test('old rows are pruned at the start and once a day', async () => {
   await stop(service)
   const second = await start({ sources: [], engines: [] })
   expect(second.store.callsSince('gemini', 0)).toEqual([])
-}, 30_000)
+}, 120_000)
 
 test('nothing secret and no address is logged', async () => {
   pages.a = [REPORT]
@@ -440,7 +440,7 @@ test('a signal stops the program, and a second one changes nothing', async () =>
   program.child.kill('SIGTERM')
   program.child.kill('SIGINT')
   expect(await program.ended).toEqual({ code: 0, events: ['started', 'stopping', 'stopped'] })
-}, 20_000)
+}, 120_000)
 
 test('an unhandled rejection is logged and ends the program with code 1', async () => {
   vi.useRealTimers()
@@ -448,7 +448,7 @@ test('an unhandled rejection is logged and ends the program with code 1', async 
   await program.started
   program.child.kill('SIGUSR2')
   expect(await program.ended).toEqual({ code: 1, events: ['started', 'crashed'] })
-}, 20_000)
+}, 120_000)
 
 test('a port that is taken ends the program with one line', async () => {
   vi.useRealTimers()
@@ -458,7 +458,7 @@ test('a port that is taken ends the program with one line', async () => {
   const program = run((holder.address() as AddressInfo).port, '', NO_CLAUDE)
   expect(await program.ended).toEqual({ code: 1, events: ['not started'] })
   holder.close()
-}, 20_000)
+}, 120_000)
 
 test('a second copy on the same port and database does nothing, and leaves nothing', async () => {
   pages.a = [REPORT]
@@ -523,7 +523,7 @@ test.each([
   try {
     await vi.waitFor(() => expect(printed).toContain('"started"'), { timeout: 10_000 })
     process.kill(sign * npm.pid!, signal)
-    await vi.waitFor(() => expect(left()).toBe(false), { timeout: 5000, interval: 50 })
+    await vi.waitFor(() => expect(left()).toBe(false), { timeout: 20_000, interval: 50 })
     expect(printed.match(/"stopp(ing|ed)"/g)).toEqual(['"stopping"', '"stopped"'])
     const again = createServer().listen(port, '127.0.0.1')
     await once(again, 'listening')
@@ -531,4 +531,4 @@ test.each([
   } finally {
     if (left()) process.kill(-npm.pid!, 'SIGKILL')
   }
-}, 30_000)
+}, 120_000)

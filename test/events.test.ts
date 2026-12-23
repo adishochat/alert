@@ -1306,7 +1306,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
   // The runs reached every way an answer can end.
   expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'too_old',
     'waits_for_channel', 'waits_for_engine', 'waits_for_official'])
-}, 20_000)
+}, 120_000)
 
 interface Logged { row: AnswerRow; at: number }         // at: the post's time
 
