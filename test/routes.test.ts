@@ -200,7 +200,7 @@ test('every page has the safety headers, with a nonce of its own', async () => {
     expect(policy).toContain("form-action 'self'")
     expect(policy).toContain("frame-ancestors 'none'")
     expect(policy).not.toMatch(/unsafe|\*/)
-    expect(headers).toMatchObject({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+    expect(headers).toMatchObject({ 'cache-control': 'no-store, no-transform', 'x-content-type-options': 'nosniff' })
   }
   expect(new Set(pages.map(page => page.headers['content-security-policy'])).size).toBe(4)
   expect(pages[1]!.headers['referrer-policy']).toBe('no-referrer')

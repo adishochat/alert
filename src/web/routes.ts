@@ -31,7 +31,8 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
     const cloudflare = version === 'form' ? ' https://challenges.cloudflare.com' : ''
     res.writeHead(status, {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
+      // Without no-transform, Cloudflare's proxy hides the email address on the page behind a script that the policy blocks.
+      'cache-control': 'no-store, no-transform',
       'content-security-policy': [
         "default-src 'none'", `script-src 'nonce-${nonce}'${cloudflare}`, `style-src 'nonce-${nonce}'`, "connect-src 'self'", 'img-src data:',
         `frame-src${cloudflare || " 'none'"}`, "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
