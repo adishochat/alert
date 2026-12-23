@@ -63,7 +63,8 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | No limit on sign-ups from one IP address | the owner's choice: people in one office or on one mobile network share an address | one person can use up the day's 80 confirmation emails, and sign-up closes until the next day |
 | Without an answer from Cloudflare nobody can sign up | else breaking the check would open the page to programs | no sign-up while Cloudflare is down |
 | The fourth email to one address in a day isn't sent, and the page doesn't say so | saying so would tell strangers that the address is in use | someone waits for a mail that doesn't come |
-| The line that counts the seconds has a button that stops it; a change of state still shows | WCAG 2.2.2 asks for a way to stop what changes by itself, and someone who stopped it must still learn that the system is down | one more thing on the page |
+| The page says something about the system only while it's down | the owner's choice; someone who signs up then must know that no alerts are sent | nobody sees on the page that all is well |
+| The page follows the device's light or dark mode; a button changes it, and the choice is kept only while it differs from the device | as in the dashboard | the choice isn't shared with shochat.app, as each address stores its own |
 | A check that asks the person for something has no time limit; without such a question the form goes after 10 seconds | 10 seconds are too few with a keyboard or a screen reader | none known |
 | Without `ACCESSIBILITY_EMAIL` the service starts, and the statement shows only GitHub | a missing address on a page must not stop the alerts | people without a GitHub account can't report |
 | The statement says that no screen reader was tried yet | it was so on 23 Dec 2026 | change it, and its date, once one was |

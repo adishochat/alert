@@ -1,70 +1,71 @@
 // Turns one version of the page into HTML. There is no other file to load: styles and script are in the page.
 import { escapeHtml } from '../html.ts'
-import { COPY, statusText } from './copy.ts'
+import { COPY } from './copy.ts'
 
 export const VERSIONS = ['form', 'sent', 'confirm', 'ok', 'full', 'busy', 'badLink', 'tryAgain', 'accessibility'] as const
 export type Version = typeof VERSIONS[number]
 export interface PageState {
-  version: Version; healthy: boolean; lastReadAt: number | null; now: number
+  version: Version; healthy: boolean; lastReadAt: number | null
   error?: 'address' | 'person'; email?: string; token?: string; siteKey: string; nonce: string
   contact: string                         // for problems with accessibility; empty = only GitHub
 }
 
 const CODE_URL = 'https://github.com/adishochat/alert'
 
-export function statusLine(healthy: boolean, lastReadAt: number | null, now: number): string {
-  return statusText(healthy, lastReadAt === null ? null : (now - lastReadAt) / 1000)
-}
-
 // Runs in the browser, as it is written here, so it must use nothing from outside itself. Reads the status every 15
-// seconds and counts in between, unless the person stopped the counting: only a change of state shows then. After two readings without an answer the service can't be reached, so it isn't working.
+// seconds and shows a warning only while the system is down. After two readings without an answer the service can't be
+// reached, so it isn't working.
 export function watchStatus(
-  line: { textContent: string | null; parentElement: { classList: { toggle(name: string, on: boolean): unknown } } | null },
-  text: (healthy: boolean, secondsAgo: number | null, counting: boolean) => string,
+  line: { textContent: string | null }, warning: string,
   read: () => Promise<{ healthy: boolean; lastReadSecondsAgo: number | null }>,
   every: (run: () => void, ms: number) => unknown,
-  now: () => number,
-  isCounting: () => boolean = () => true,
-): { look: () => Promise<void>; show: () => void } {
-  let last: { healthy: boolean; ago: number | null; at: number } | null = null
+): () => Promise<void> {
   let failures = 0
-  const show = () => {
-    if (!last && failures < 2) return
-    const healthy = !!last && last.healthy && failures < 2
-    line.textContent = text(healthy, last && last.ago !== null ? last.ago + (now() - last.at) / 1000 : null, isCounting())
-    line.parentElement?.classList.toggle('off', !healthy)
-  }
+  // Writing the same words again could make a screen reader repeat them.
+  const show = (words: string) => { if (line.textContent !== words) line.textContent = words }
   const look = async () => {
     try {
       const answer = await read()
-      last = { healthy: answer.healthy === true, ago: answer.lastReadSecondsAgo, at: now() }
       failures = 0
+      show(answer.healthy === true && answer.lastReadSecondsAgo !== null ? '' : warning)
     } catch {
-      failures++
+      if (++failures >= 2) show(warning)
     }
-    show()
   }
   every(look, 15_000)
-  every(show, 1000)
-  return { look, show }
+  return look
 }
 
+// Runs before anything is drawn, so that the page doesn't flash in the other colours.
+const THEME = `try {
+  const chosen = localStorage.getItem('theme')
+  if (chosen === 'light' || chosen === 'dark') document.documentElement.dataset.theme = chosen
+} catch {}`
+
 const START = `
-let counting = true
-const count = document.getElementById('count')
-const watch = watchStatus(document.getElementById('status'), statusText, async () => {
+const look = watchStatus(document.getElementById('down'), '${COPY.down}', async () => {
   const response = await fetch('/status.json', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
   if (!response.ok) throw new Error()
   return response.json()
-}, setInterval, () => Date.now(), () => counting)
-watch.look()
-count.hidden = false
-count.addEventListener('click', () => {
-  counting = !counting
-  count.textContent = counting ? '${COPY.count.stop}' : '${COPY.count.go}'
-  watch.show()
+}, setInterval)
+look()
+// As in the dashboard: a choice is kept only while it differs from the device. Choosing what the device shows follows it again.
+const root = document.documentElement, theme = document.getElementById('theme')
+theme.hidden = false
+theme.addEventListener('click', () => {
+  const device = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  const next = (root.dataset.theme || device) === 'dark' ? 'light' : 'dark'
+  if (next === device) delete root.dataset.theme
+  else root.dataset.theme = next
+  try {
+    if (next === device) localStorage.removeItem('theme')
+    else localStorage.setItem('theme', next)
+  } catch {}
 })
-document.addEventListener('visibilitychange', () => { if (!document.hidden) watch.look() })
+// Cloudflare's box follows the device by itself, but not a choice.
+const check = document.querySelector('.cf-turnstile')
+if (check && root.dataset.theme) check.dataset.theme = root.dataset.theme
+document.addEventListener('visibilitychange', () => { if (!document.hidden) look() })
 // Whoever is quicker than the person check waits for it here, instead of being refused.
 const form = document.getElementById('join'), wait = document.getElementById('wait')
 // Cloudflare calls these two around a check that the person has to do something for. That may take as long as it takes.
@@ -96,23 +97,26 @@ addEventListener('pageshow', event => {
 })
 `
 
+const DARK = `color-scheme:dark;--top:#070B16;--bottom:#111A2E;--card:#1C1C1E;--text:#ffffff;--soft:#b4bccb;--line:#333b4c;--button:#0974DF;
+--focus:#3F9EFF;--red:#FF6961;--field:#0f131b;--edge:#77829a;--band:#143a46;--fill:rgba(120,120,128,.32)`
+
 const STYLE = `
-:root{color-scheme:light dark;--top:#F5F8FC;--bottom:#E1EAF4;--card:#ffffff;--text:#0b1320;--soft:#4b5563;--line:#d3dde8;--button:#0071EC;
---focus:#0062CE;--red:#D70015;--field:#ffffff;--edge:#7d8b9c;--band:#1F4E5F;--dim:#b9d3d8}
-@media(prefers-color-scheme:dark){:root{--top:#070B16;--bottom:#111A2E;--card:#1C1C1E;--text:#ffffff;--soft:#b4bccb;--line:#333b4c;--button:#0974DF;
---focus:#3F9EFF;--red:#FF6961;--field:#0f131b;--edge:#77829a;--band:#143a46}}
+:root{color-scheme:light;--top:#F5F8FC;--bottom:#E1EAF4;--card:#ffffff;--text:#0b1320;--soft:#4b5563;--line:#d3dde8;--button:#0071EC;
+--focus:#0062CE;--red:#D70015;--field:#ffffff;--edge:#7d8b9c;--band:#1F4E5F;--dim:#b9d3d8;--fill:rgba(120,120,128,.16)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){${DARK}}}
+:root[data-theme=dark]{${DARK}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html{background:var(--band);-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:linear-gradient(var(--top),var(--bottom));color:var(--text);
 font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow-wrap:break-word}
 main,footer>div{width:100%;max-width:480px;margin:0 auto;padding:26px 20px 22px}
 main{flex:1}
-h1{font-size:36px;line-height:1.1;margin:0 0 6px}h2{font-size:16px;margin:0 0 4px}h2.big{font-size:22px;line-height:1.3}h3{font-size:16px;margin:16px 0 4px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+h1{font-size:36px;line-height:1.1;margin:0}h2{font-size:16px;margin:0 0 4px}h2.big{font-size:22px;line-height:1.3}h3{font-size:16px;margin:16px 0 4px}
 p{margin:0 0 6px}p:last-child{margin-bottom:0}
 .lead{font-size:18px;line-height:1.4}.soft{font-size:14px;color:var(--soft)}.error{color:var(--red);margin:0 0 10px}
-.status{display:flex;gap:9px;align-items:center;font-size:14px;color:var(--soft);margin-top:12px}
-.status i{flex:none;width:10px;height:10px;border-radius:50%;background:#34C759}
-.status.off{color:var(--red);font-weight:600}.status.off i{background:#FF3B30}
+.down{display:flex;gap:9px;align-items:center;margin:12px 0 0;font-size:14px;font-weight:600;color:var(--red)}.down:empty{margin:0}
+.down:not(:empty)::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:#FF3B30}
 .card{background:var(--card);border-radius:14px;padding:14px 16px;margin-top:16px}
 ul{margin:0;padding:0;list-style:none}li{padding:9px 0;border-top:1px solid var(--line);font-size:15px}li:first-child{border:0}
 label{font-weight:600}
@@ -122,8 +126,7 @@ padding:0 14px;margin:6px 0 10px;font:inherit;text-align:right}
 input::placeholder{color:var(--soft);opacity:1}
 button{display:block;width:100%;height:48px;border:0;border-radius:24px;background:var(--button);color:#ffffff;font:inherit;font-weight:600;cursor:pointer;margin:0 0 10px}
 form:last-child>button:last-child{margin-bottom:4px}
-button.plain{flex:none;width:auto;height:auto;margin:0;padding:4px;background:none;color:var(--soft);font-weight:400;text-decoration:underline}
-.status.off .plain{display:none}
+button.theme{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0;border-radius:50%;background:var(--fill);color:var(--text)}
 #wait:empty{margin:0}
 /* Cloudflare's box is never narrower than 300 pixels. */
 @media(max-width:371px){.cf-turnstile{margin:0 calc((100% - 300px)/2)}}
@@ -134,6 +137,9 @@ input:focus-visible,button:focus-visible,main a:focus-visible{outline:3px solid 
 footer{background:var(--band);color:var(--dim);font-size:15px}footer p{margin-bottom:10px}footer a{color:#ffffff}
 footer a:focus-visible{outline:3px solid #ffffff;outline-offset:2px}
 `
+
+// The half-filled circle of the dashboard.
+const HALF = '<svg width="20" height="20" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg>'
 
 const text = escapeHtml
 // Addresses keep their own direction inside Hebrew.
@@ -184,8 +190,8 @@ ${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hi
 }
 
 export function renderPage(state: PageState): string {
-  const { version, healthy, lastReadAt, now, nonce } = state
-  const isOff = !healthy || lastReadAt === null
+  const { version, healthy, lastReadAt, nonce } = state
+  const isDown = !healthy || lastReadAt === null
   return `<!doctype html>
 <html lang="he" dir="rtl">
 <head>
@@ -194,13 +200,14 @@ export function renderPage(state: PageState): string {
 <title>${titleOf(version, state.error)}</title>
 <meta name="description" content="${text(COPY.lead)}">
 ${version === 'form' ? '' : '<meta name="robots" content="noindex">\n'}<link rel="icon" href="data:,">
+<script nonce="${nonce}">${THEME}</script>
 <style nonce="${nonce}">${STYLE}</style>
 ${version === 'form' ? `<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>\n` : ''}</head>
 <body>
 <main>
-<h1>${COPY.title}</h1>
+<div class="top"><h1>${COPY.title}</h1><button type="button" class="theme" id="theme" aria-label="${COPY.theme}" hidden>${HALF}</button></div>
 <p class="lead">${text(COPY.lead)}</p>
-<div class="status${isOff ? ' off' : ''}"><i></i><span id="status">${statusLine(healthy, lastReadAt, now)}</span><button type="button" class="plain" id="count" hidden>${COPY.count.stop}</button></div>
+<p class="down" id="down" role="status">${isDown ? COPY.down : ''}</p>
 ${version === 'form' ? form(state) : version === 'accessibility' ? statement(state.contact) : card(version, state.token)}
 </main>
 <svg class="wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 26C150 4 300 4 450 22S750 44 900 24 1110 8 1200 20V46H0Z"/></svg>
@@ -209,8 +216,7 @@ ${COPY.know.map(value => `<p>${text(value)}</p>`).join('\n')}
 <p><a href="/accessibility">${COPY.accessibility.heading}</a></p>
 <p><a href="${CODE_URL}" rel="noopener">${COPY.code}</a></p>
 </div></footer>
-<script nonce="${nonce}">${statusText}
-${watchStatus}
+<script nonce="${nonce}">${watchStatus}
 ${START}</script>
 </body>
 </html>

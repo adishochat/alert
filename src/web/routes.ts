@@ -22,7 +22,7 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
   function show(res: ServerResponse, version: Version, more: Pick<PageState, 'error' | 'email' | 'token'> = {}, status = STATUS[version]): void {
     const nonce = randomBytes(16).toString('base64')
     const { healthy, lastReadAt } = health()
-    const html = renderPage({ version, healthy, lastReadAt, now: clock.now(), siteKey: settings.turnstileSiteKey, contact: settings.accessibilityEmail, nonce, ...more })
+    const html = renderPage({ version, healthy, lastReadAt, siteKey: settings.turnstileSiteKey, contact: settings.accessibilityEmail, nonce, ...more })
     const cloudflare = version === 'form' ? ' https://challenges.cloudflare.com' : ''
     res.writeHead(status, {
       'content-type': 'text/html; charset=utf-8',

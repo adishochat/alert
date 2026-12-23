@@ -6,7 +6,8 @@ export const COPY = {
     label: 'כתובת מייל', placeholder: 'name@example.com', button: 'הרשמה',
     wait: 'רגע, בודקים שזו לא תוכנה.', act: 'צריך להשלים את הבדיקה שמעל הכפתור, וההרשמה תמשיך מעצמה.',
   },
-  count: { stop: 'עצירת הספירה', go: 'חידוש הספירה' },
+  down: 'המערכת לא פעילה כרגע ולא יישלחו התראות עד שתחזור.',
+  theme: 'מעבר בין מצב בהיר למצב כהה',
   errors: {
     title: 'שגיאה בהרשמה',
     address: 'הכתובת לא נראית תקינה. כתובת נראית כך: name@example.com',
@@ -45,7 +46,7 @@ export const COPY = {
         items: [
           'אפשר להשתמש בעמודי האתר במקלדת בלבד, ורואים איפה נמצאים.', 'לכותרות, לרשימות ולשדה המייל יש סימון שקוראי מסך משתמשים בו.',
           'הטקסט ברור על הרקע, גם במצב כהה.', 'אפשר להגדיל את התצוגה פי שניים, או להשתמש במסך צר, בלי לאבד תוכן.',
-          'אפשר לעצור את ספירת השניות שבראש העמוד.', 'שגיאה בהרשמה מוסברת במילים.',
+          'אפשר לעבור בין מצב בהיר למצב כהה בכפתור שבראש העמוד.', 'שגיאה בהרשמה מוסברת במילים.',
         ],
       },
       {
@@ -67,12 +68,3 @@ export const COPY = {
   know: ['חלק מהמיילים יתבררו כשגויים.', 'הכתובת משמשת רק לשליחת ההתראות.'],
   code: 'קוד פתוח ב-GitHub',
 } as const
-
-// Also sent to the browser as it is written here, so it must use nothing from outside itself.
-export function statusText(healthy: boolean, secondsAgo: number | null, counting = true): string {
-  if (!healthy || secondsAgo === null) return 'המערכת לא פעילה כרגע ולא יישלחו התראות עד שתחזור.'
-  if (!counting) return 'המערכת פעילה.'
-  const seconds = Math.max(1, Math.floor(secondsAgo)), minutes = Math.floor(seconds / 60)
-  const ago = seconds === 1 ? 'שנייה' : seconds < 60 ? `${seconds} שניות` : minutes === 1 ? 'דקה' : `${minutes} דקות`
-  return `המערכת פעילה. בדיקה אחרונה: לפני ${ago}`
-}

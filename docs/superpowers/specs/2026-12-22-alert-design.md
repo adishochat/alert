@@ -118,7 +118,7 @@ forwards to it, because people will type both. **[call]**
 
 From top to bottom **[call]**:
 1. **התראה**, and one line: "מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות."
-2. A live status line: "המערכת פעילה. בדיקה אחרונה: לפני 12 שניות", with a button that stops the counting.
+2. Only while the system is down: a red line that says so. Beside the title: a button for light or dark, which starts as the device is set.
 3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: usually a few emails a week, and a link will be sent
    to confirm.
 4. A sample: the subject and second line of a real alert.
@@ -130,7 +130,7 @@ From top to bottom **[call]**:
 |---|---|
 | After signing up | "נשאר צעד אחד": if the address is valid, a confirmation link was sent; check the spam folder |
 | Link clicked | "נרשמת": save the sender in contacts; on an iPhone with Gmail, use the Gmail app so emails arrive right away |
-| System down | the status line turns red and says no alerts will be sent until it's back; sign-up still works |
+| System down | a red line says that no alerts will be sent until it's back; sign-up still works |
 | List full | "ההרשמה סגורה כרגע" |
 | Unsubscribed | "הוסרת מהרשימה", with a button to sign up again |
 
