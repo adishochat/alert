@@ -213,7 +213,7 @@ describe('an event stream', () => {
     expect((await failure(gemini([stream([error], { end: false })]).ask())).reason).toBe('limit')
   })
 
-  test('1 MB in small pieces with no empty line is read in no time', { timeout: 10_000 }, async () => {
+  test('1 MB in small pieces with no empty line is read in no time', { timeout: 5000 }, async () => {
     const chunks = Array.from({ length: 16_383 }, () => new Uint8Array(64).fill(97))
     expect((await failure(gemini([stream(chunks)]).ask())).reason).toBe('other')
   })
