@@ -151,7 +151,7 @@ about Israel. They are in `src/words.ts` and `prompts/`.
 
 ## The two dials
 
-Each engine has a `dial` from 0 to 100 in `config/judge.json`, and both start at 50. Higher means it sends on weaker
+Each engine has a `dial` from 0 to 100 in `config/judge.json`. Claude's is at 50 and Gemini's at 20. Higher means it sends on weaker
 reports. Lower means it must be surer. 0 turns the engine off.
 
 The same file has each engine's model, daily cap and time limit. Restart after a change.
