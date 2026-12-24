@@ -131,7 +131,7 @@ From top to bottom **[call]**:
 |---|---|
 | After signing up | "נשאר צעד אחד": if the address is valid, a confirmation link was sent; check the spam folder |
 | Already subscribed | "הכתובת כבר רשומה": no need to sign up again; check the spam folder |
-| Link clicked | "נרשמת": save the sender in contacts; on an iPhone with Gmail, use the Gmail app so emails arrive right away |
+| Link clicked | "נרשמת": emails will come from `alert@shochat.app`, and a goodbye until there is peace **[owner]** |
 | System down | a red line says that no alerts will be sent until it's back; sign-up still works |
 | List full | "ההרשמה סגורה כרגע" |
 | Unsubscribed | "הוסרת מהרשימה", with a button to sign up again |
