@@ -158,7 +158,7 @@ about Israel. They are in `src/words.ts` and `prompts/`.
 
 ## The two dials
 
-Each engine has a `dial` from 0 to 100 in `config/judge.json`. Claude's is at 50 and Gemini's at 20. Higher means it sends on weaker
+Each engine has a `dial` from 0 to 100 in `config/judge.json`. Both are at 50. Higher means it sends on weaker
 reports. Lower means it must be surer. 0 turns the engine off.
 
 The same file has each engine's model, daily cap and time limit. Restart after a change.
@@ -176,7 +176,7 @@ the reports that sent nothing and why, and how long everything took. It holds ti
 
 The replay runs the service's own judging over past posts, in simulated time, to see which past events would have sent an
 email, how fast, and which harmless posts would have sent one by mistake. It can't send mail.
-**It has no results yet**, so treat the dials as untested.
+The results so far are for Claude alone, in the [design of the rule](docs/superpowers/specs/2026-12-24-engine-rule-design.md). Treat Gemini's dial as untested.
 
 ```sh
 npm run replay -- fetch                    # downloads the past posts, about 20 minutes; stops and goes on where it was

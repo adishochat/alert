@@ -146,8 +146,8 @@ The README's rule and the first design get the new rule, and `docs/decisions.md`
 
 ### Not changed
 
-The sources, the pace, the daily caps, the all-clears, the 5 emails an hour and 10 a day, and the email itself. The dials stay at Claude 50 and Gemini
-20 until the replay's numbers say otherwise; a change to them is brought to the owner first.
+The sources, the pace, the daily caps, the all-clears, the 5 emails an hour and 10 a day, and the email itself. Claude's dial stays at 50. Gemini's was
+at 20 while this was built, and goes back to 50 with the new rule **[owner]**.
 
 ## Testing
 
@@ -199,13 +199,16 @@ reports got 35 to 45. The new line about `sure`, and examples for a squad near t
 three ordinary days and not two weeks; the deciding posts repeated, and not whole cases; `hebron` and `iran-strike` read in groups of 10 minutes, like the ordinary days. The made-up cases were
 written by the same hand as the instructions, and the wording was tuned on the same cases that measure it. Only the three days, and the must-not cases that weren't tuned on, are fresh.
 
-**Gemini** was asked once, by hand, about 20 of these posts, all in one request, which isn't how the service asks. All 9 that must not send got 0, and 10 of the 11 that must send got 90 or more, over its bar of 84.5.
-The first report from Urim junction on 7 Oct got 0. That's a hint, not a test.
+**Gemini** was asked by hand, twice, with many posts in one request, which isn't how the service asks. That's a hint, not a test. Its bar is 60.
+
+- First, 20 posts: all 9 that must not send got 0, and 10 of the 11 that must send got 90 or more. The first report from Urim junction on 7 Oct got 0.
+- Then 10 more questions. Urim, now with the rocket reports before it in view as in the service, got 85, and so did the next report from there and the squad at the Syrian border. The road
+  closed over a suspicious car on 23 Dec, for which the dial had been turned down, got 0 in all three posts. Four posts of the three false alarms above got 0 too.
 
 ## Going live
 
-The work stays on its branch. Merging is the owner's step. Until Gemini has passed too, going live means either waiting or setting its dial to 0 and
-running on Claude alone. **[call]**
+The work stays on its branch. Merging is the owner's step. It goes live with both engines, and the owner adjusts Gemini's dial if needed. **[owner]**
+Gemini hasn't been through the replay, so its first alerts deserve a look.
 
 ## Known limits
 
