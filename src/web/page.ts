@@ -124,7 +124,7 @@ main,footer>div{width:100%;max-width:480px;margin:0 auto;padding:26px 20px 22px}
 main{flex:1}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
 h1{font-size:36px;line-height:1.1;margin:0}h2{font-size:16px;margin:0 0 4px}h2.big{font-size:22px;line-height:1.3}h3{font-size:16px;margin:16px 0 4px}
-p{margin:0 0 6px}p:last-child{margin-bottom:0}
+p{margin:0 0 6px}p:last-child{margin-bottom:0}p.apart{margin-top:20px}
 .lead{font-size:18px;line-height:1.4}.soft{font-size:14px;color:var(--soft)}.error{color:var(--red);margin:0 0 10px}
 .down{display:flex;gap:9px;align-items:center;margin:12px 0 0;font-size:14px;font-weight:600;color:var(--red)}.down:empty{margin:0}
 .down:not(:empty)::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:#FF3B30}
@@ -201,9 +201,9 @@ function titleOf(version: Version, error?: PageState['error']): string {
 
 function card(version: Exclude<Version, 'form' | 'accessibility'>, token = ''): string {
   const { heading, lines } = COPY.cards[version]
-  const isLast = (i: number) => version === 'sent' && i === lines.length - 1
+  const lastClass = version === 'sent' ? ' class="soft"' : version === 'ok' ? ' class="apart"' : ''
   return `<section class="card"><h2 class="big">${heading}</h2>
-${lines.map((value, i) => `<p${isLast(i) ? ' class="soft"' : ''}>${line(value)}</p>`).join('\n')}
+${lines.map((value, i) => `<p${i === lines.length - 1 ? lastClass : ''}>${line(value)}</p>`).join('\n')}
 ${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}</section>`
 }
 
