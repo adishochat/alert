@@ -27,6 +27,7 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | While an event is open, each engine is asked every 30 seconds, not every 60 | with 60, a second attack elsewhere took over a minute in 6 of 40 simulated runs; with 30 in none | in a steady flow of posts the slow-down after 250 calls comes after about 2 hours, not 4, and from then on a post without a strict phrase can wait 5 minutes; on a big day the daily cap comes about half an hour sooner; `openEventGapSeconds` in `config/judge.json` |
 | Gemini may write up to 4,000 tokens, not 2,000 | a cut-off answer is lost whole | none known |
 | Posts over an hour old aren't shown to the engines | simpler; matters only for two hours after a start | less background then |
+| Gemini's dial is at 20, not 50, so it must be 84.5 sure, not 60 | the owner found the alert of 23 Dec, a road closed over a suspicious car, not extreme enough. Asked again on 24 Dec, Gemini gave it 80, and gave 90 or 95 to the first reports from Urim, Tekoa and Yehuda junction | a real event that Gemini scores from 69.5 to 84 waits for a second channel, unless Claude sends it. Few posts were asked about, once each |
 | A dial's middle under 10 is refused | the dial would work backwards | none known |
 | From the second failed try in a row to load older pages, what was loaded is used | a busy channel would be blind during an attack | a gap in older posts |
 
