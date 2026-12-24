@@ -124,7 +124,7 @@ From top to bottom **[call]**:
 3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: usually a few emails a week, and a link will be sent
    to confirm.
 4. "התראות אחרונות מהמערכת": the last three alerts, each with its subject, date, time and source. **[owner]** Until three were sent, real
-   events from before the service ran, which it would have sent an alert about, fill the list.
+   events from before the service ran, which it would have sent an alert about, fill the list. Only alerts sent under the rule now in use count. **[owner]**
 5. When an email is sent, and when it isn't, as two short lists that follow the table above.
 6. What to know: some emails will be wrong, this isn't an official warning system, the address is used only for alerts, and the code
    is open, with a link to GitHub. Above that link is one to the accessibility statement, which has a page of its own.
