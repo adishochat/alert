@@ -7,7 +7,9 @@ import type { HealthAnswer } from '../health.ts'
 import type { Route } from '../server.ts'
 import type { Settings } from '../settings.ts'
 import { cleanEmail, type Signup } from '../signup.ts'
-import { renderPage, type PageState, type Version } from './page.ts'
+import { nameOf, type Source } from '../sources.ts'
+import type { Alert, Store } from '../store.ts'
+import { ALERTS_SHOWN, lastAlerts, renderPage, type PageState, type Version } from './page.ts'
 import type { CheckPerson } from './turnstile.ts'
 
 const BODY_LIMIT = 4096
@@ -15,14 +17,24 @@ const STATUS: Record<Version, number> = { form: 200, sent: 200, confirm: 200, ok
 
 interface Deps {
   settings: Settings; signup: Pick<Signup, 'request' | 'linkIsGood' | 'confirm'>; isFull: () => Promise<boolean>
-  health: () => HealthAnswer; checkPerson: CheckPerson; clock: Clock
+  health: () => HealthAnswer; checkPerson: CheckPerson; clock: Clock; sources: Source[]; store: Pick<Store, 'lastAlerts'>
 }
 
-export function webRoutes({ settings, signup, isFull, health, checkPerson, clock }: Deps): Route[] {
+export function webRoutes({ settings, signup, isFull, health, checkPerson, clock, sources, store }: Deps): Route[] {
+  function alerts(): Alert[] {
+    let sent: Alert[] = []
+    try {
+      sent = store.lastAlerts(ALERTS_SHOWN).map(alert => ({ ...alert, source: nameOf(sources, alert.source) }))
+    } catch {
+      // The page is worth more than its list.
+    }
+    return lastAlerts(sent)
+  }
+
   function show(res: ServerResponse, version: Version, more: Pick<PageState, 'error' | 'email' | 'token'> = {}, status = STATUS[version]): void {
     const nonce = randomBytes(16).toString('base64')
     const { healthy, lastReadAt } = health()
-    const html = renderPage({ version, healthy, lastReadAt, siteKey: settings.turnstileSiteKey, contact: settings.accessibilityEmail, nonce, ...more })
+    const html = renderPage({ version, healthy, lastReadAt, siteKey: settings.turnstileSiteKey, contact: settings.accessibilityEmail, nonce, alerts: version === 'form' ? alerts() : [], ...more })
     const cloudflare = version === 'form' ? ' https://challenges.cloudflare.com' : ''
     res.writeHead(status, {
       'content-type': 'text/html; charset=utf-8',

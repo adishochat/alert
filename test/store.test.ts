@@ -172,6 +172,21 @@ test('unsent emails are the new and drafted ones, oldest first', () => {
   expect(s.countEmails(11)).toBe(1)
 })
 
+test('the last alerts are the first emails that went out, newest post first, with the post that sent each', () => {
+  s.addPosts(['1', '2', '3', '4', '5'].map(id => q('a', id, undefined, Number(id))), 0)
+  const alert = (eventId: number, state: 'sent' | 'failed' | 'new' = 'sent') => {
+    s.logAnswer(answer(post('a', '5'), { eventId, outcome: 'waits_for_channel' }))
+    s.logAnswer(answer(post('a', String(eventId)), { eventId, outcome: 'email' }))
+    s.updateEmail(s.insertEmail({ ...email(eventId), subject: `alert ${eventId}` }), { state })
+  }
+  alert(3); alert(1); alert(2); alert(4, 'failed'); alert(5, 'new')
+  // An update is no alert of its own, and the post that sent it isn't the alert's.
+  s.logAnswer(answer(post('a', '5'), { eventId: 1, outcome: 'email' }))
+  s.updateEmail(s.insertEmail({ ...email(1), kind: 'bigger' }), { state: 'sent' })
+  expect(s.lastAlerts(2)).toStrictEqual([{ subject: 'alert 3', source: 'a', at: 3 }, { subject: 'alert 2', source: 'a', at: 2 }])
+  expect(s.lastAlerts(9).map(alert => alert.at)).toEqual([3, 2, 1])
+})
+
 test('calls are read per engine from a time on', () => {
   const call = { engine: 'claude' as const, at: 10, ms: 2000, error: null, posts: 3, tokensIn: 4000, tokensOut: 450, test: false }
   s.logCall({ ...call, at: 5 })

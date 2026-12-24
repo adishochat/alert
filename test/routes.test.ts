@@ -8,11 +8,13 @@ import { readJudgeConfig } from '../src/judge.ts'
 import { buildService } from '../src/main.ts'
 import { escapeHtml } from '../src/html.ts'
 import { readSettings } from '../src/settings.ts'
+import type { Source } from '../src/sources.ts'
 import { MAX_CONTACTS } from '../src/subscribers.ts'
 import { COPY } from '../src/web/copy.ts'
 
 const CONFIG = readJudgeConfig(fileURLToPath(new URL('../config/judge.json', import.meta.url)))
 const FORM = 'id="join"'
+const YNET: Source = { id: 'ynetalerts', name: 'ynet', kind: 'telegram', url: 'https://t.me/s/ynetalerts', intervalSeconds: 15 }
 
 let service: ReturnType<typeof buildService> | undefined, port: number
 let mails: { to: string; text: string }[], added: string[], logged: string[], checked: [string, string][], isPerson: boolean, used: number
@@ -34,7 +36,7 @@ async function start(env: Record<string, string> = {}) {
     port: 0,
   }
   service = buildService({
-    settings, judge: CONFIG, sources: [], clock: systemClock, fetchText: async () => '', engines: [],
+    settings, judge: CONFIG, sources: [YNET], clock: systemClock, fetchText: async () => '', engines: [],
     resend: {
       createBroadcast: async () => 'b', sendBroadcast: async () => {}, broadcastStatus: async () => 'sent', domainStatus: async () => 'verified',
       sendEmail: async mail => { mails.push(mail) }, contact: async email => email === 'known@example.com' ? { id: 'k', unsubscribed: false } : email.startsWith('owner') ? { id: 'o', unsubscribed: false } : null,
@@ -151,6 +153,26 @@ test('a full list shows on the first page', async () => {
   used = MAX_CONTACTS
   await start()
   expect((await ask('/')).body).toContain(COPY.cards.full.lines[0])
+})
+
+test('an alert that was sent shows on the first page, with the name of its source', async () => {
+  await start()
+  const { store } = service!, post = { source: 'ynetalerts', id: '1', at: Date.now(), text: 'x', url: 'https://t.me/ynetalerts/1' }
+  store.addPosts([{ post, queue: true }], post.at)
+  store.logAnswer({
+    by: 'claude', source: post.source, postId: post.id, kind: 'new', area: 'north', when: 'now', sure: 90, title: 'x', official: false,
+    eventId: 1, outcome: 'email', askedAt: post.at, answeredAt: post.at,
+  })
+  const id = store.insertEmail({ eventId: 1, kind: 'first', subject: 'a new alert', html: '', text: '', createdAt: post.at })
+  expect((await ask('/')).body).not.toContain('a new alert')
+  store.updateEmail(id, { state: 'sent' })
+  expect((await ask('/')).body).toMatch(/a new alert.*? · ynet</)
+})
+
+test('the page shows the earlier cases when the alerts cannot be read', async () => {
+  await start()
+  service!.store.lastAlerts = () => { throw new Error('locked') }
+  expect((await ask('/')).body).toContain(COPY.alerts.earlier[0].subject)
 })
 
 test('without PUBLIC_URL there is no page', async () => {

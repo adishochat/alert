@@ -1,5 +1,7 @@
 // Turns one version of the page into HTML. There is no other file to load: styles and script are in the page.
+import { hhmm } from '../clock.ts'
 import { escapeHtml } from '../html.ts'
+import type { Alert } from '../store.ts'
 import { COPY } from './copy.ts'
 
 export const VERSIONS = ['form', 'sent', 'confirm', 'ok', 'full', 'busy', 'badLink', 'tryAgain', 'accessibility'] as const
@@ -8,6 +10,15 @@ export interface PageState {
   version: Version; healthy: boolean; lastReadAt: number | null
   error?: 'address' | 'person'; email?: string; token?: string; siteKey: string; nonce: string
   contact: string                         // for problems with accessibility; empty = only GitHub
+  alerts: readonly Alert[]
+}
+
+export const ALERTS_SHOWN = 3
+
+// `sent` are the newest alerts in the database. One that is also among the earlier cases has the same post, so the same time.
+export function lastAlerts(sent: readonly Alert[]): Alert[] {
+  const earlier = COPY.alerts.earlier.filter(({ at }) => !sent.some(alert => alert.at === at))
+  return [...sent, ...earlier].sort((a, b) => b.at - a.at).slice(0, ALERTS_SHOWN)
 }
 
 const CODE_URL = 'https://github.com/adishochat/alert'
@@ -145,7 +156,14 @@ const text = escapeHtml
 // Addresses keep their own direction inside Hebrew.
 const line = (value: string) => text(value).replace(/[\w.]+@[\w.]+/g, address => `<bdi>${address}</bdi>`)
 
-function form({ email = '', error, siteKey }: PageState): string {
+const dayInIsrael = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'long' })
+
+function alertItem({ subject, source, at }: Alert): string {
+  const about = [COPY.alerts.lead, `${dayInIsrael.format(at)}, ${hhmm(at)}`, source].join(' · ')
+  return `<li><strong>${text(subject)}</strong><p class="soft">${text(about)}</p></li>`
+}
+
+function form({ email = '', error, siteKey, alerts }: PageState): string {
   const { label, placeholder, button } = COPY.form
   const wrong = error === 'address' ? ' aria-invalid="true" aria-describedby="error"' : ''
   const message = (of: typeof error) => error === of && of ? `<p class="error" id="error" role="alert">${text(COPY.errors[of])}</p>\n` : ''
@@ -156,7 +174,7 @@ ${message('address')}<div class="cf-turnstile" data-sitekey="${text(siteKey)}" d
 ${message('person')}<button${error === 'person' ? ' aria-describedby="error"' : ''}>${button}</button>
 <p class="soft" id="wait" role="status"></p>
 </form>
-<section class="card"><h2>${COPY.sample.heading}</h2><p><strong>${text(COPY.sample.subject)}</strong></p><p class="soft">${text(COPY.sample.preview)}</p></section>`
+<section class="card"><h2>${COPY.alerts.heading}</h2><ul>${alerts.map(alertItem).join('')}</ul></section>`
 }
 
 function statement(contact: string): string {

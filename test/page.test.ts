@@ -1,12 +1,16 @@
 import { expect, test } from 'vitest'
 import { escapeHtml } from '../src/html.ts'
 import { COPY } from '../src/web/copy.ts'
-import { renderPage, VERSIONS, watchStatus, type PageState, type Version } from '../src/web/page.ts'
+import { lastAlerts, renderPage, VERSIONS, watchStatus, type PageState, type Version } from '../src/web/page.ts'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')
 const DOWN = 'המערכת לא פעילה כרגע ולא יישלחו התראות עד שתחזור.'
+const ALERTS = [
+  { subject: '🔴 דיווח: ירי בצומת <א>', source: 'ערוץ & אחד', at: Date.parse('2026-12-22T22:30:00Z') },
+  { subject: '🔴 דיווח: חדירה ליישוב', source: 'ynet', at: Date.parse('2026-07-01T04:05:00Z') },
+]
 const render = (version: Version, more: Partial<PageState> = {}) =>
-  renderPage({ version, healthy: true, lastReadAt: NOW - 12_000, siteKey: 'site-key', nonce: 'NONCE', contact: 'access@example.com', ...more })
+  renderPage({ version, healthy: true, lastReadAt: NOW - 12_000, siteKey: 'site-key', nonce: 'NONCE', contact: 'access@example.com', alerts: ALERTS, ...more })
 // What a person sees: no tags, styles or scripts.
 const seen = (html: string) => html.replace(/<(style|script)\b.*?<\/\1>/gs, '').replace(/<\/?bdi>/g, '').replace(/<[^>]*>/g, '\n')
 
@@ -25,10 +29,29 @@ test.each(VERSIONS)("%s shows its strings and no other version's", version => {
   for (const text of [COPY.title, COPY.lead, COPY.code, ...COPY.know]) expect(page).toContain(escapeHtml(text))
 })
 
-test.each(VERSIONS)('the sample shows only with the form: %s', version => {
+test.each(VERSIONS)('the last alerts show only with the form: %s', version => {
   const page = seen(render(version))
-  for (const text of [COPY.sample.heading, COPY.sample.subject, COPY.sample.preview])
+  for (const text of [COPY.alerts.heading, ...ALERTS.map(alert => alert.subject)])
     expect(page.includes(escapeHtml(text))).toBe(version === 'form')
+})
+
+test('each alert has its date and time in Israel, and who reported it', () => {
+  const page = render('form')
+  expect([...page.matchAll(/<li><strong>(.*?)<\/strong><p class="soft">(.*?)<\/p><\/li>/g)].map(([, ...parts]) => parts)).toEqual([
+    ['🔴 דיווח: ירי בצומת &lt;א&gt;', 'לא מאומת · 23 בדצמבר, 00:30 · ערוץ &amp; אחד'],
+    ['🔴 דיווח: חדירה ליישוב', 'לא מאומת · 1 ביולי, 07:05 · ynet'],
+  ])
+})
+
+test('the page shows the last three alerts that were sent, and earlier cases only until there are three', () => {
+  const { earlier } = COPY.alerts
+  const sent = (n: number) => ({ subject: `alert ${n}`, source: 'ynet', at: earlier[0].at + n })
+  expect(lastAlerts([])).toEqual(earlier)
+  // The one that was sent before this list was made is in both.
+  expect(lastAlerts([{ ...earlier[0] }])).toEqual(earlier)
+  expect(lastAlerts([sent(1)])).toEqual([sent(1), earlier[0], earlier[1]])
+  expect(lastAlerts([sent(3), sent(2), sent(1)])).toEqual([sent(3), sent(2), sent(1)])
+  expect(earlier.map(alert => alert.at)).toEqual(earlier.map(alert => alert.at).toSorted((a, b) => b - a))
 })
 
 test('only the system being down shows on the page, and the form stays', () => {
@@ -38,7 +61,7 @@ test('only the system being down shows on the page, and the form stays', () => {
   }
   for (const version of VERSIONS) {
     expect(render(version)).toContain('<p class="down" id="down" role="status"></p>')
-    expect(seen(render(version))).not.toMatch(/המערכת|הספירה/)
+    expect(seen(render(version))).not.toMatch(/המערכת לא|הספירה/)
   }
 })
 

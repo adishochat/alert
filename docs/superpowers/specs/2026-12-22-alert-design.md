@@ -27,7 +27,7 @@ This is an open-source project in a public repository. **[owner]** License: MIT.
 
 - Rocket, missile and drone fire at Israel. Home Front Command's app already covers it. **[call]**
 - Events abroad, politics, crime, accidents.
-- SMS, app push, a Telegram bot for subscribers, choosing regions or topics, an archive of past alerts. **[call]**
+- SMS, app push, a Telegram bot for subscribers, choosing regions or topics, an archive of past alerts beyond the last three on the page. **[call]**
 
 ## Anti-goals
 
@@ -121,7 +121,8 @@ From top to bottom **[call]**:
 2. Only while the system is down: a red line that says so. Beside the title: a button for light or dark, which starts as the device is set.
 3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: usually a few emails a week, and a link will be sent
    to confirm.
-4. A sample: the subject and second line of a real alert.
+4. "התראות אחרונות מהמערכת": the last three alerts, each with its subject, date, time and source. **[owner]** Until three were sent, real
+   events from before the service ran, which it would have sent an alert about, fill the list.
 5. When an email is sent, and when it isn't, as two short lists that follow the table above.
 6. What to know: some emails will be wrong, this isn't an official warning system, the address is used only for alerts, and the code
    is open, with a link to GitHub. Above that link is one to the accessibility statement, which has a page of its own.
