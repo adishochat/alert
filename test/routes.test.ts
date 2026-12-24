@@ -39,12 +39,13 @@ async function start(env: Record<string, string> = {}) {
     settings, judge: CONFIG, sources: [YNET], clock: systemClock, fetchText: async () => '', engines: [],
     resend: {
       createBroadcast: async () => 'b', sendBroadcast: async () => {}, broadcastStatus: async () => 'sent', domainStatus: async () => 'verified',
-      sendEmail: async mail => { mails.push(mail) }, contact: async email => email === 'known@example.com' ? { id: 'k', unsubscribed: false } : email.startsWith('owner') ? { id: 'o', unsubscribed: false } : null,
+      sendEmail: async mail => { mails.push(mail) }, contact: async email => email === 'known@example.com' ? { id: 'k', unsubscribed: false } : email === 'elsewhere@example.com' ? { id: 'e', unsubscribed: false } : email.startsWith('owner') ? { id: 'o', unsubscribed: false } : null,
       segmentSize: async () => 1,
     },
     list: {
       createContact: async email => { added.push(email) }, resubscribe: async () => {}, addToSegment: async email => { added.push(email) },
       removeContact: async () => {}, contactsIn: async () => ({ contacts: [], more: false }), contactsUsed: async () => used,
+      segmentsOf: async id => id === 'k' ? ['made-up-list'] : ['another-list'],
     },
     checkPerson: async (token, ip) => { checked.push([token, ip]); return isPerson },
     log: (event, fields) => { logged.push(JSON.stringify({ event, ...fields })) },
@@ -87,12 +88,22 @@ test('a whole sign-up, with no address and no token in the log', async () => {
   expect(logged.join('\n')).not.toContain(token)
 })
 
-test('an address on the list gets the same answer and email as one that is not', async () => {
+test('an address on the list is sent on to a page that says so, and gets no email', async () => {
   await start()
-  const [known, other] = [await join('known@example.com'), await join('other@example.com')]
-  const plain = (html: string) => html.replaceAll(/nonce="[^"]*"/g, '').replace(/לפני [^<]*/, '')
-  expect(plain(known.body)).toBe(plain(other.body))
-  expect(mails).toHaveLength(2)
+  const known = await join('known@example.com')
+  expect([known.status, known.headers.location, mails]).toEqual([303, '/already-subscribed', []])
+  const page = await ask('/already-subscribed')
+  expect([page.status, page.body.includes(COPY.cards.already.heading)]).toEqual([200, true])
+  // In the account, but not on this list.
+  expect((await join('elsewhere@example.com')).body).toContain(COPY.cards.sent.heading)
+  expect(mails.map(mail => mail.to)).toEqual(['elsewhere@example.com'])
+  expect(logged.join()).not.toMatch(/known@|elsewhere@/)
+})
+
+test('whether an address is on the list is told only after the check of the person', async () => {
+  await start()
+  isPerson = false
+  expect((await join('known@example.com')).status).toBe(403)
 })
 
 test('a bad address comes back in the form, and goes no further', async () => {

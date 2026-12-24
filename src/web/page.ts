@@ -4,7 +4,7 @@ import { escapeHtml } from '../html.ts'
 import type { Alert } from '../store.ts'
 import { COPY } from './copy.ts'
 
-export const VERSIONS = ['form', 'sent', 'confirm', 'ok', 'full', 'busy', 'badLink', 'tryAgain', 'accessibility'] as const
+export const VERSIONS = ['form', 'sent', 'already', 'confirm', 'ok', 'full', 'busy', 'badLink', 'tryAgain', 'accessibility'] as const
 export type Version = typeof VERSIONS[number]
 export interface PageState {
   version: Version; healthy: boolean; lastReadAt: number | null

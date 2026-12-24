@@ -119,6 +119,8 @@ unsubscribe link.
 
 - `CLIENT_IP_HEADER` is only passed on to Turnstile. Set it only if a proxy you control always sets that header itself, as anyone can
   write any address in it.
+- An address that is already on the list gets no email: the visitor is sent to `/already-subscribed`, which says so. So anyone who passes
+  Turnstile's check can find out whether an address is on the list.
 - There is no limit on sign-ups from one IP address, so many people can join from one office or phone network.
 - Until it's confirmed, an address is kept in the database for up to 48 hours. After that it's only in Resend. Addresses are never logged.
 - Sign-up closes for the day after 80 confirmation emails, and altogether at 990 contacts: over 1,000, Resend's free plan refuses

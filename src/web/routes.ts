@@ -13,7 +13,8 @@ import { ALERTS_SHOWN, lastAlerts, renderPage, type PageState, type Version } fr
 import type { CheckPerson } from './turnstile.ts'
 
 const BODY_LIMIT = 4096
-const STATUS: Record<Version, number> = { form: 200, sent: 200, confirm: 200, ok: 200, full: 200, busy: 200, badLink: 404, tryAgain: 503, accessibility: 200 }
+const ALREADY = '/already-subscribed'
+const STATUS: Record<Version, number> = { form: 200, sent: 200, already: 200, confirm: 200, ok: 200, full: 200, busy: 200, badLink: 404, tryAgain: 503, accessibility: 200 }
 
 interface Deps {
   settings: Settings; signup: Pick<Signup, 'request' | 'linkIsGood' | 'confirm'>; isFull: () => Promise<boolean>
@@ -69,9 +70,13 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
         if (!email) return show(res, 'form', { error: 'address', email: typed }, 400)
         if (!await checkPerson(body.get('cf-turnstile-response') ?? '', ipOf(req, settings.clientIpHeader)))
           return show(res, 'form', { error: 'person', email: typed }, 403)
-        show(res, await signup.request(email))
+        const answer = await signup.request(email)
+        if (answer === 'already') return void res.writeHead(303, { location: ALREADY, 'cache-control': 'no-store' }).end()
+        show(res, answer)
       },
     },
+    // Holds no address, so whoever opens it by itself learns nothing.
+    { method: 'GET', path: ALREADY, handle: async (_req, res) => show(res, 'already') },
     {
       method: 'GET', path: '/confirm',
       async handle(req, res) {

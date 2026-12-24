@@ -35,6 +35,7 @@ export interface ContactList {
   resubscribe(email: string): Promise<void>
   addToSegment(email: string, segmentId: string): Promise<void>
   removeContact(id: string): Promise<void>
+  segmentsOf(contactId: string): Promise<string[]>  // their ids, 100 at most
   // One page of a segment's contacts, after the one with this id.
   contactsIn(segmentId: string, after: string | null): Promise<{ contacts: { id: string; email: string; unsubscribed: boolean }[]; more: boolean }>
   contactsUsed(): Promise<number>                   // in the whole account, which is what the free plan limits
@@ -152,6 +153,14 @@ export function makeResend(apiKey: string, fetchImpl: typeof fetch = fetch): Res
     async removeContact(id) {
       await ask({ what: 'remove the contact', path: `/contacts/${encodeURIComponent(id)}`, method: 'DELETE', read: done })
     },
+    segmentsOf: contactId => ask({
+      what: 'list the segments of the contact', path: `/contacts/${encodeURIComponent(contactId)}/segments?limit=100`,
+      read({ data }) {
+        if (!Array.isArray(data)) return undefined
+        const ids = data.flatMap(segment => idOf(segment ?? {}) ?? [])
+        return ids.length === data.length ? ids : undefined
+      },
+    }),
     contactsIn: (segmentId, after) => ask({
       what: 'list the contacts',
       path: `/segments/${encodeURIComponent(segmentId)}/contacts?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`,
