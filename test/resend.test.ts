@@ -52,6 +52,7 @@ const everyCall: [string, (r: Resend & ContactList) => Promise<unknown>][] = [
   ['removeContact', r => r.removeContact('c1')],
   ['contactsIn', r => r.contactsIn('segment-1', null)],
   ['contactsUsed', r => r.contactsUsed()],
+  ['segmentsOf', r => r.segmentsOf('c1')],
 ]
 
 describe('uses the documented paths and field names', () => {
@@ -114,6 +115,13 @@ describe('uses the documented paths and field names', () => {
     await client.contactsIn('s1', 'c1')
     expect(calls.map(call => call.url)).toEqual(['', '&after=c1'].map(end => `https://api.resend.com/segments/s1/contacts?limit=100${end}`))
     await failure(resend(json({ data: [one, { id: 'c2' }] })).client.contactsIn('s1', null))
+  })
+
+  test('lists the segments of a contact', async () => {
+    const { client, calls } = resend(json({ object: 'list', data: [{ id: 's1', name: 'A' }, { id: 's2', name: 'B' }], has_more: false }))
+    expect(await client.segmentsOf('c1')).toEqual(['s1', 's2'])
+    expect(calls).toMatchObject([{ method: 'GET', url: 'https://api.resend.com/contacts/c1/segments?limit=100' }])
+    await failure(resend(json({ data: [{ name: 'A' }] })).client.segmentsOf('c1'))
   })
 
   test('counts the contacts of the account', async () => {

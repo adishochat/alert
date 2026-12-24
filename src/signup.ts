@@ -9,11 +9,12 @@ import type { Subscribers } from './subscribers.ts'
 
 export const LINK_HOURS = 48, CONFIRMATIONS_PER_DAY = 80, PER_ADDRESS_PER_DAY = 3
 const ANSWER_WITHIN_MS = 6000                              // the web server cuts a request off after 10 seconds
+const LOOK_UP_WITHIN_MS = 3000                            // the check of the person before it may take 5
 const WAITS_MS = [2_000, 10_000]                           // between the tries of one email
 
 interface Deps {
   store: Store; clock: Clock; settings: Pick<Settings, 'publicUrl' | 'mailFrom' | 'signupOpen'>
-  resend: Pick<Resend, 'sendEmail'>; subscribers: Pick<Subscribers, 'isFull' | 'add'>
+  resend: Pick<Resend, 'sendEmail'>; subscribers: Pick<Subscribers, 'isFull' | 'has' | 'add'>
   notifyOwner: (key: 'confirmations-cap' | 'list-full') => void
   // Its fields never hold an address or a token.
   log?: (event: string, fields?: Record<string, unknown>) => void
@@ -29,11 +30,13 @@ export class Signup {
     this.deps = deps
   }
 
-  // Says nothing about whether the address is on the list: it isn't even looked up.
-  async request(email: string): Promise<'sent' | 'full' | 'busy'> {
+  // To be called only for a person, as it tells whether the address is on the list.
+  async request(email: string): Promise<'sent' | 'already' | 'full' | 'busy'> {
     const { store, clock, settings, subscribers, notifyOwner, newToken = randomToken } = this.deps
     if (!settings.signupOpen) return 'busy'
-    if (await subscribers.isFull()) {
+    const [isOnList, isFull] = await Promise.all([this.isOnList(email), subscribers.isFull()])
+    if (isOnList) return 'already'
+    if (isFull) {
       notifyOwner('list-full')
       return 'full'
     }
@@ -52,7 +55,7 @@ export class Signup {
       store.setValue('signup:confirmations', `${day} ${today + 1}`)
       store.addPending(tokenHash, email, now)
     })
-    // Not waited for: how long it takes, or that it failed, would say something about the address.
+    // Not waited for: the tries can take longer than the web server allows.
     void this.send(email, token, tokenHash)
     return 'sent'
   }
@@ -86,6 +89,15 @@ export class Signup {
   // To be called every hour.
   cleanUp(): void {
     this.deps.store.deletePending(this.deps.clock.now() - LINK_HOURS * HOUR)
+  }
+
+  // When Resend doesn't say, the link is sent: confirming again adds nobody twice.
+  private isOnList(email: string): Promise<boolean> {
+    const look = this.deps.subscribers.has(email).catch(error => {
+      this.log('address not looked up', error)
+      return false
+    })
+    return within(LOOK_UP_WITHIN_MS, look, false)
   }
 
   private find(token: string): PendingRow | null {

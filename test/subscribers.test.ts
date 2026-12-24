@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { MINUTE, systemClock } from '../src/clock.ts'
 import { MAX_CONTACTS, Subscribers } from '../src/subscribers.ts'
 
-let used: number, calls: string[], people: { id: string; email: string; unsubscribed: boolean }[], down: boolean
+let used: number, calls: string[], people: { id: string; email: string; unsubscribed: boolean }[], down: boolean, segments: string[]
 
 const resend = {
   contact: async (email: string) => people.find(one => one.email === email) ?? null,
@@ -15,6 +15,7 @@ const resend = {
     const from = after === null ? 0 : people.findIndex(one => one.id === after) + 1
     return { contacts: people.slice(from, from + 100), more: from + 100 < people.length }
   },
+  segmentsOf: async (id: string) => { calls.push(`segments ${id}`); return segments },
   contactsUsed: async () => {
     calls.push('count')
     if (down) throw new Error('down')
@@ -25,7 +26,7 @@ const make = () => new Subscribers({ resend, segmentId: 'seg', ownerEmail: 'Owne
 
 beforeEach(() => {
   vi.useFakeTimers()
-  used = 1; calls = []; people = []; down = false
+  used = 1; calls = []; people = []; down = false; segments = ['seg']
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -44,6 +45,17 @@ test('an address already subscribed is left subscribed', async () => {
   people = [{ id: '1', email: 'a@example.com', unsubscribed: false }]
   await make().add('a@example.com')
   expect(calls).toEqual(['add a@example.com seg'])
+})
+
+test('only who is in the public segment, and did not unsubscribe, is on the list', async () => {
+  expect(await make().has('a@example.com')).toBe(false)
+  people = [{ id: '1', email: 'a@example.com', unsubscribed: true }]
+  expect(await make().has('a@example.com')).toBe(false)
+  people[0]!.unsubscribed = false
+  expect(await make().has('a@example.com')).toBe(true)
+  segments = ['other']
+  expect(await make().has('a@example.com')).toBe(false)
+  expect(calls).toEqual(['segments 1', 'segments 1'])
 })
 
 test('full at the limit, open one below it, and the limit is under what stops all alerts', async () => {

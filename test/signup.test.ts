@@ -8,6 +8,7 @@ const NOW = Date.parse('2026-12-22T12:00:00Z')
 type Mail = { to: string; subject: string; html?: string; text: string; key: string }
 
 let store: Store, mails: Mail[], added: string[], owner: string[], logged: string[], full: boolean, open: boolean
+let has: (email: string) => Promise<boolean>
 let sendEmail: (mail: Mail) => Promise<void>, add: (email: string) => Promise<void>
 
 beforeEach(() => {
@@ -17,6 +18,7 @@ beforeEach(() => {
   mails = []; added = []; owner = []; logged = []; full = false; open = true
   sendEmail = async () => {}
   add = async () => {}
+  has = async () => false
 })
 afterEach(() => {
   store.close()
@@ -27,7 +29,7 @@ const make = () => new Signup({
   store, clock: systemClock,
   settings: { publicUrl: 'https://alert.example.com', mailFrom: 'Alert <alert@example.com>', get signupOpen() { return open } },
   resend: { sendEmail: async (mail, key) => { mails.push({ ...mail, key }); await sendEmail({ ...mail, key }) } },
-  subscribers: { isFull: async () => full, add: async email => { added.push(email); await add(email) } },
+  subscribers: { isFull: async () => full, has: email => has(email), add: async email => { added.push(email); await add(email) } },
   notifyOwner: key => { owner.push(key) },
   log: (event, fields) => { logged.push(JSON.stringify({ event, ...fields })) },
 })
@@ -46,6 +48,28 @@ test('a request stores a hash and emails the link', async () => {
   expect(rows()).toMatchObject([{ email: 'a@example.com', createdAt: NOW, confirmedAt: null }])
   expect(JSON.stringify(rows())).not.toContain(token)
   expect(mails[0]!.key).toBe(`confirm/${rows()[0].tokenHash}`)
+})
+
+test('an address on the list is told so and gets no email, also when the list is full', async () => {
+  has = async email => email === 'a@example.com'
+  expect(await make().request('a@example.com')).toBe('already')
+  full = true
+  expect(await make().request('a@example.com')).toBe('already')
+  expect([mails, rows(), owner]).toEqual([[], [], []])
+})
+
+test('when the list cannot be read the link is sent, and the log holds no address', async () => {
+  has = async () => { throw new Error('about a@example.com') }
+  expect(await make().request('a@example.com')).toBe('sent')
+  expect(mails).toHaveLength(1)
+  expect(logged).toEqual(['{"event":"address not looked up","error":"unknown"}'])
+})
+
+test('a slow look at the list holds a visitor up for 3 seconds at most', async () => {
+  has = () => new Promise(() => {})
+  const answer = make().request('a@example.com')
+  await wait(3000)
+  expect(await answer).toBe('sent')
 })
 
 test('the answer comes before the email is sent', async () => {

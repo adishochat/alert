@@ -130,6 +130,7 @@ From top to bottom **[call]**:
 | Version | What it says |
 |---|---|
 | After signing up | "נשאר צעד אחד": if the address is valid, a confirmation link was sent; check the spam folder |
+| Already subscribed | "הכתובת כבר רשומה": no need to sign up again; check the spam folder |
 | Link clicked | "נרשמת": save the sender in contacts; on an iPhone with Gmail, use the Gmail app so emails arrive right away |
 | System down | a red line says that no alerts will be sent until it's back; sign-up still works |
 | List full | "ההרשמה סגורה כרגע" |
@@ -138,7 +139,7 @@ From top to bottom **[call]**:
 - Signing up sends a confirmation email. The address joins the list only after its link is opened and the button there is pressed,
   so nobody can sign up someone else, and a mail scanner that opens links doesn't sign anyone up. Unconfirmed addresses are deleted
   after 48 hours. **[call]**
-- The page gives the same answer whether or not an address is already subscribed.
+- An address that is already subscribed gets no email; the visitor is sent to a page that says so. By the owner's choice.
 - Bot protection: Cloudflare Turnstile. No limit per IP address, by the owner's choice.
 - Every alert has a one-click unsubscribe link. Someone who unsubscribed can sign up again.
 - The page shows whether the system is watching right now. Subscribers aren't emailed about outages. **[call]**

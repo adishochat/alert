@@ -41,6 +41,13 @@ export class Subscribers {
     }
   }
 
+  // Whether alerts go to this address. The account may hold it for another list only.
+  async has(email: string): Promise<boolean> {
+    const { resend, segmentId } = this.deps
+    const known = await resend.contact(email)
+    return known !== null && !known.unsubscribed && (await resend.segmentsOf(known.id)).includes(segmentId)
+  }
+
   // Resend's documentation doesn't say what creating a contact that exists does, so each is looked up first.
   async add(email: string): Promise<void> {
     const { resend, segmentId } = this.deps

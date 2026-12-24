@@ -103,7 +103,7 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
   const running = resend && whileRunning(resend, stopping.signal)
   const subscribers = running && parts.list ? new Subscribers({
     resend: { ...parts.list, contact: running.contact }, segmentId: settings.publicSegmentId, ownerEmail: settings.ownerEmail, clock,
-  }) : { isFull: async () => false, add: async () => {}, tidy: async () => 0 }
+  }) : { isFull: async () => false, has: async () => false, add: async () => {}, tidy: async () => 0 }
   const signup = new Signup({
     store, clock, settings, subscribers,
     // Without Resend the link goes to the log, to try the page on one's own computer.
