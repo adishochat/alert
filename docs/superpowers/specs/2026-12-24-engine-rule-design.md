@@ -1,0 +1,157 @@
+# A new rule for the engine: design
+
+Date: 24 Dec 2026 · Status: **waiting for the owner's approval. Nothing is built.**
+
+It replaces "What counts as extreme" in the [first design](2026-12-22-alert-design.md). The rest of that design stands.
+
+Marks: **[owner]** = decided by the owner. **[call]** = proposed by Claude, open to change. All times are Israel time.
+
+## Intent
+
+The alert should come for events that take people by surprise and change the situation, and not for every attack. **[owner]**
+The owner judged it by past events: 7 Oct 2023, the Dead Sea infiltration of 18 Oct 2024, the Golan on 4 Dec 2026, Tekoa on 30 Nov 2026,
+and the fall of the Syrian regime on 8 Dec 2024.
+
+Only the engine changes. The email, the mailer and the sign-up page stay as they are. **[owner]**
+
+## The new rule
+
+| Send | Don't send |
+|---|---|
+| **1. Infiltration.** Armed attackers who crossed the border, are at it or are approaching it, or who are inside or entering a community, in the West Bank too. A suspicion is enough, on the first report **[owner]** | A shooting attack in the West Bank without an infiltration **[call]** |
+| Shooting near the border with Gaza, Lebanon, Syria, Jordan or Egypt **[call]** | Shots at the barrier around the West Bank, which isn't such a border **[call]** |
+| Attackers in several places at once, or holding a building or a base **[call]** | A shooting, stabbing or ramming inside Israel by attackers who didn't infiltrate, however many are hurt **[call]** |
+| **2. Collapse next door.** The regime or the army of Syria, Lebanon, Jordan or Egypt falls: the ruler flees, the capital is taken, the army gives up. For Syria that means 8 Dec 2024, not the weeks before **[owner]** | A rebel offensive, cities that fall, tension, unrest, forecasts of a collapse **[owner]** |
+| **3. Wide surprise attack on Israel** that has started: missiles from another state, or a barrage far beyond the usual **[call, the owner hasn't confirmed it]** | Warnings that one is coming; the usual rockets and drones; further barrages of the same attack |
+| | Anything Israel starts: strikes, raids, a ground operation, entering new territory **[owner]** |
+
+Still never: arrests, drills, crime, unarmed crossings, old news, fighting inside Gaza, Lebanon or Syria away from the border.
+
+What changes for events the service was tested on: Hebron (23 Oct), Qalqilya (15 Dec) and Mitzpe Dani (20 Dec) used to send and no longer do.
+
+## What the channels really wrote
+
+Read on 24 Dec 2026 from the eight channels' public pages.
+
+- **8 Dec 2024.** 02:49 CNN is quoted that Damascus has fallen militarily, 04:23 "after Assad left Damascus", 04:44 "the rebels claim: the regime
+  has fallen", 05:07 a second channel says it fell. The Israeli army's entry into the buffer zone was first reported at 05:57 and confirmed at 08:33. So the fall itself gives the earliest alert.
+- **Today's engine can't see it.** The 04:44 post doesn't pass the free word check. When Claude was asked about it anyway, with today's
+  instructions, it ignored it, and gave the Golan report beside it 70.
+- **7 Oct 2023.** Part 3 can alert before the infiltration was known: 06:33 "missiles at a large number of areas, also greater Tel Aviv", 06:42
+  "heavy fire from Gaza". The first report of shooting was at 07:03.
+- **1 Oct 2024.** Missiles from Iran: 19:31. For over an hour before that there were only warnings, which must stay silent.
+- **Waiting for a second channel is wrong for a collapse too.** On 8 Dec, from the 04:44 report, it would have cost 23 minutes. So all three parts use today's way:
+  a sure report sends at once, and a weaker one waits up to 10 minutes for a second channel.
+
+## Approaches
+
+1. **Change the engine's one question. Chosen. [owner]** The simplest, no added calls per post, and one place to read the rule. The risk is that new
+   wording moves the scores of events that work today, so the whole set of past events is run again.
+2. **A second engine beside it.** Keeps the old alerts for other people. About twice the calls, and the owner doesn't need the old alerts.
+3. **Today's question plus a filter on its alerts, and a separate question for the rest.** Also only protects the old alerts, with more parts.
+
+## The exact changes
+
+### 1. The instructions: `prompts/judge.txt`
+
+The first two paragraphs are replaced by:
+
+```
+You screen Israeli news posts for an alert. The alert is for sudden events that change the security situation and that Israel did not plan. Only these three, and only when they are happening right now:
+1. Infiltration: armed attackers who crossed the border into Israel, are at it or are approaching it, or who are inside or entering an Israeli community, also in the West Bank. Also shooting in Israel near the border with Gaza, Lebanon, Syria, Jordan or Egypt, and attackers in several places at once or holding a building or a base. Suspicions and unconfirmed first reports count in full: do not lower "sure" because a report is unconfirmed, short, or says nobody was hurt.
+2. Collapse of a neighbor: the regime or the army of Syria, Lebanon, Jordan or Egypt has fallen or is falling at this moment: the ruler fled, the capital was taken, the army gave up.
+3. Wide surprise attack on Israel that has started: missiles or drones launched by another state, or a barrage far beyond the usual, at many areas or at the center of the country. Only its start, not further barrages.
+Not for: anything Israel starts, such as strikes, raids, a ground operation or entering new territory; shooting attacks in the West Bank, or at the barrier around it, without an infiltration; a shooting, stabbing or ramming by attackers who did not infiltrate; the usual rockets and drones; rebels advancing, cities falling, unrest or forecasts in a neighboring country; warnings, expected attacks, raised alert levels ("אביר לילה", "איתור לילה", כוננות) or orders to stay in, unless forces rush to a suspected infiltration; arrests; drills; crime; unarmed crossings; fighting inside Gaza, Lebanon or Syria away from the border; someone already in custody; "attack" (פח"ע, פיגוע) without saying what kind.
+```
+
+In the list of fields:
+
+- `new`: "an attack in another area" becomes "an event of another of the three kinds, or in another area".
+- `bigger`: also "a collapse or a wide attack was only claimed and is now official".
+- `area`: two values are added: `neighbor` (always for 2) and `whole_country` (always for 3). `gaza_border` also covers the border with Egypt.
+
+The rest, such as how the channels write and what isn't fresh, stays word for word.
+
+### 2. The areas: `src/judge.ts`, `src/store.ts`
+
+`neighbor` and `whole_country` join the list of areas. Events are kept apart by area, so a collapse in Syria can't swallow an infiltration from
+Syria in the same hour, and the barrage of 7 Oct can't swallow the infiltration half an hour later. Each sends its own email. The event memory
+itself (`src/events.ts`) and the database's structure don't change.
+
+### 3. The free word check: `src/words.ts`
+
+- Added in Hebrew: `משטר` (not `משטרה` or `משטרת`), `שלטון`, `הפיכה`, `נמלט`, `קרס`, `קריס`, `מתקפ`, `שיגור`, `שוגר`, `בליסטי`, `מטח`, `אזעק`, `החיץ`.
+- Added in English: regime, coup, overthrow, topple, flee, fled, missile, barrage, invasion.
+- **Measured:** on 20 Dec 2026, an ordinary day of 234 posts, 86 pass and not 79. With the new words, the posts above that should send all pass.
+- The strict phrases, which decide alone only while both engines are out: `פיגוע ירי` goes. `המשטר נפל`, `משטרו של … נפל` and `שוגרו טילים מאיראן`
+  come in. In the posts read for this, from six events and one ordinary day, they matched 8, all about a real fall or attack.
+- `ירי לעבר חיילים` stays, though it can now and then be the West Bank: with both engines out, a needless alert is better than none.
+
+### 4. The past events: `replay/cases.json`
+
+| Must send | First usable report → last that counts |
+|---|---|
+| `oct7-barrage`, new, window 06:00–07:00 | 06:33 → 06:45 |
+| `oct7`, window now 07:00–09:00, so each has its own result | 07:03 → 07:05 |
+| `jordan` (the Dead Sea), `tekoa`, `golan`, `syria` (9 Dec 2026) | as today |
+| `assad`, new, 8 Dec 2024, 02:00–07:00 | 02:49 → 05:07. The later end is still before the first report of the army moving |
+| `iran-missiles`, new, 1 Oct 2024, 19:20–20:30 | 19:31 → 19:33 |
+
+| Must not send | Why |
+|---|---|
+| the 13 of today | as today |
+| `hebron`, `qalqilya`, `mitzpe-dani`, until now must-send | shootings without an infiltration |
+| `ramla`, `hebron-gunman` (17 Dec 2026), until now either way | the same |
+| `aleppo`, new, 30 Nov 2024, 08:00–14:00 | rebels advancing |
+| `lebanon-entry`, new, 1 Oct 2024, 00:00–03:00 | Israel started it |
+| `iran-strike`, new, 13 Jun 2025, 02:30–05:00 | Israel started it |
+| `jaffa`, new, 1 Oct 2024, 19:00–19:20 | a shooting inside Israel without an infiltration. The owner hasn't confirmed this one |
+| `iran-warnings`, new, 1 Oct 2024, 18:00–19:00 | warnings, and the usual fire from Lebanon |
+
+Printed for reading, without a verdict: the evening before the fall (7 Dec 2024, 17:00–23:30), when armed men also attacked a UN post at the
+Golan border, and the building burned near Givat Ronen.
+
+### 5. Texts
+
+The README's rule and the first design get the new rule, and `docs/decisions.md` the choices made while building. The page says only
+"an unusual security event", which stays true.
+
+### Not changed
+
+The sources, the pace, the daily caps, the all-clears, the 5 emails an hour and 10 a day, and the email itself. The dials stay at Claude 50 and Gemini
+20 until the replay's numbers say otherwise; a change to them is brought to the owner first.
+
+## Testing
+
+1. **Unit tests, written first:** the new words, with the real posts above; the strict phrases; both areas read from an answer; a collapse and an
+   infiltration from Syria in one hour send two emails; a barrage and then an infiltration send two; a second barrage sends none. Then the whole
+   existing suite and the type check.
+2. **Past events, Claude:** all cases once, then the must-send cases twice more, since scores vary from run to run. **To pass: every must-send
+   case sends in all three runs, and no must-not case sends.**
+3. **An ordinary week, 10–16 Dec 2026,** which the instructions aren't tuned on. Expected: no alerts. Each one that comes is shown to the owner.
+4. **Gemini:** the same cases, where its address is set up. It isn't in the workspace where this is built, so that part needs the owner or the
+   server.
+5. **Review** of the whole change against this document before it's handed over.
+
+The tests ask Claude at most 1,600 small questions on the owner's plan, and can't send mail. If a case fails, the instructions are changed and all
+cases are run again. A case is never changed to make it pass, and what still fails is reported as failing.
+
+## Going live
+
+The work stays on its branch. Merging is the owner's step. Until Gemini has passed too, going live means either waiting or setting its dial to 0 and
+running on Claude alone. **[call]**
+
+## Known limits
+
+- **No promise about the first report.** Claude gave the same Golan report 45 to 75 in earlier runs, with the bar at 45. The new
+  instructions aim to raise it; the replay shows whether they do.
+- Suspicions count, so false alarms remain. From 1 Nov to 22 Dec 2026 the rule means three alerts: Tekoa and the Syrian border, both ruled out later,
+  and the Golan.
+- When Israel strikes a state and that state answers, the answer can send one alert, although Israel's strike didn't.
+- `bigger` still needs an official statement, and an event still sends at most two emails.
+- Only public posts are read. It can come late or not at all, and doesn't replace an official call.
+
+## Left to the builder
+
+The order of the work, the names of the tests, and small wording in the instructions that the replay shows is needed, as long as the table under
+"The new rule" stays true.
