@@ -62,15 +62,15 @@ Read on 24 Dec 2026 from the eight channels' public pages.
 
 ### 1. The instructions: `prompts/judge.txt`
 
-The first two paragraphs are replaced by:
+The first two paragraphs are replaced by the text below. It is the final wording: the approved one, plus what the replay showed was needed (see "Results").
 
 ```
 You screen Israeli news posts for an alert. The alert is for sudden events that change the security situation and that Israel did not plan. Only these four, and only when they are happening right now or have just happened:
-1. Infiltration: armed attackers who crossed the border into Israel, are at it or are approaching it. Also shooting in Israel near the border with Gaza, Lebanon, Syria, Jordan or Egypt, and attackers holding a community or a base. An infiltration into a West Bank community counts only together with one into another community within about an hour: look for the other one in the posts, in background and in open_events, and then return the post about the later one. Alone, leave it out, however sure it is; more reports about the same community are still one. Suspicions and unconfirmed first reports count in full: do not lower "sure" because a report is unconfirmed, short, or says nobody was hurt.
+1. Infiltration: armed attackers who crossed the border into Israel, are at it or are approaching it. Also any shooting in Israel near the border with Gaza, Lebanon, Syria, Jordan or Egypt, such as at a car on a road there, and attackers holding a community or a base. A squad ("חוליה") seen near the border, or forces, tanks or aircraft rushed to it ("הוקפצו") because of a suspicion, is a suspected infiltration. An infiltration into a West Bank community counts only together with one into another community within about an hour: look for the other one in the posts, in background and in open_events, and then return the post about the later one. Alone, leave it out, however sure it is; more reports about the same community are still one. Suspicions and unconfirmed first reports count in full: do not lower "sure" because a report is unconfirmed, short, or says nobody was hurt.
 2. Collapse of a neighbor: the regime or the army of Syria, Lebanon, Jordan or Egypt has fallen or is falling at this moment: the ruler fled, the capital was taken, the army gave up.
-3. Wide surprise attack on Israel that has started: missiles or drones launched by another state, or a barrage far beyond the usual, at many areas or at the center of the country. Only its start, not further barrages.
+3. Wide surprise attack on Israel that has started: missiles or drones launched by another state, or a barrage far beyond the usual, at many areas or at the center of the country. Only its start, not further barrages. Rockets or sirens at the same time in the center ("גוש דן", Tel Aviv and the cities around it) and in another part of the country are its start, also when they come from Gaza or Lebanon. One explosion, one launch or sirens in one area are not enough, and neither is an attack that is expected but has not begun.
 4. Anything else extreme or massive, also of a kind that never happened before: a sudden security event in Israel or directed at it, or an army or a state next door turning against it, on a scale far beyond the attacks Israel knows. Such as a chemical or nuclear event, the killing of a head of state, a neighbor's army on the move toward Israel, an attack that cuts power or communications across the country, dozens killed in one attack, or attacks in several cities at once. The post must report it as something that happened. Strong words such as "חסר תקדים" or "היסטורי" are not enough, and when it is only somewhat worse than usual, leave it out.
-Not for: anything Israel starts, such as strikes, raids, a ground operation or entering new territory; an infiltration into one West Bank community alone; shooting attacks in the West Bank, or at the barrier around it; a shooting, stabbing or ramming by attackers who did not infiltrate; the usual rockets and drones; rebels advancing, cities falling, unrest or forecasts in a neighboring country; warnings, expected attacks, raised alert levels ("אביר לילה", "איתור לילה", כוננות) or orders to stay in, unless forces rush to a suspected infiltration; arrests; drills; crime; unarmed crossings; fighting inside Gaza, Lebanon or Syria away from the border; someone already in custody; "attack" (פח"ע, פיגוע) without saying what kind; politics, protests, the economy, accidents, weather and natural disasters. Of these, 4 can overrule only the one about a shooting, stabbing or ramming and the one about shooting attacks in the West Bank.
+Not for: anything Israel starts, such as strikes, raids, a ground operation or entering new territory; an infiltration into one West Bank community alone; shooting attacks in the West Bank, or at the barrier around it; a shooting, stabbing or ramming by attackers who did not infiltrate; the usual rockets and drones, at one area; rebels advancing, cities falling, unrest or forecasts in a neighboring country; warnings, expected attacks, raised alert levels ("אביר לילה", "איתור לילה", כוננות) or orders to stay in, unless forces rush to a suspected infiltration; arrests; drills; crime; unarmed crossings; fighting inside Gaza, Lebanon or Syria away from the border; someone already in custody; "attack" (פח"ע, פיגוע) without saying what kind; politics, protests, the economy, accidents, weather and natural disasters. Of these, 4 can overrule only the one about a shooting, stabbing or ramming and the one about shooting attacks in the West Bank.
 ```
 
 In the list of fields:
@@ -78,6 +78,9 @@ In the list of fields:
 - `new`: "an attack in another area" becomes "an event of another of the four kinds, or in another area".
 - `bigger`: also "a collapse or a wide attack was only claimed and is now official".
 - `area`: three values are added: `neighbor` (always for 2), `whole_country` (always for 3) and `other` (always for 4). `gaza_border` also covers the border with Egypt.
+
+- `same`: once a wide attack is open, every siren, launch, hit or casualty of it, anywhere, belongs to it.
+- `sure`: how well the report fits one of the four, not how likely it is to be true. 80 or more when it plainly fits, also as a first, unconfirmed report.
 
 The rest, such as how the channels write and what isn't fresh, stays word for word.
 
@@ -107,7 +110,7 @@ only a few minutes, and a second community would be judged without the first in 
 
 | Must send | First usable report → last that counts |
 |---|---|
-| `oct7-barrage`, new, window 06:00–07:00 | 06:33 → 06:45 |
+| `oct7-barrage`, new, window 06:00–07:00 | 06:30 → 06:45. The first post, at 06:30, was found while the cases were built, before any engine was asked |
 | `oct7`, window now 07:00–09:00, so each has its own result | 07:03 → 07:05 |
 | `jordan` (the Dead Sea), `golan`, `syria` (9 Dec 2026) | as today |
 | `assad`, new, 8 Dec 2024, 02:00–07:00 | 02:49 → 05:07. The later end is still before the first report of the army moving |
@@ -125,12 +128,12 @@ only a few minutes, and a second community would be judged without the first in 
 | `jaffa`, new, 1 Oct 2024, 19:00–19:20 | a shooting inside Israel without an infiltration |
 | `iran-warnings`, new, 1 Oct 2024, 18:00–19:00 | warnings, and the usual fire from Lebanon |
 
-Printed for reading, without a verdict: the evening before the fall (7 Dec 2024, 17:00–23:30), when armed men also attacked a UN post at the
-Golan border, and the building burned near Givat Ronen. The all-clear for Tekoa is no longer printed, as nothing is sent there.
+Printed for reading, without a verdict: the building burned near Givat Ronen. The evening before the fall (7 Dec 2024) was planned too, but the tool
+prints only inside the window of another case, so it was left out. The all-clear for Tekoa is no longer printed, as nothing is sent there.
 
-**Two communities at once** has no real example in the West Bank among the past events, so it's tested with made-up posts and says less than the rest: Tekoa's real
-posts, with a report about a second community 5 and 40 minutes later (must send), a second report about Tekoa itself (must not), and a shooting on
-a road nearby (must not).
+**Two communities at once** has no real example in the West Bank among the past events, so it's tested with made-up posts, mixed into the real posts of
+ordinary hours, and says less than the rest: reports about two communities 5 and 40 minutes apart (must send), two reports about one community
+(must not), and one community and a shooting on a road nearby (must not).
 
 **Part 4** has no past events either, or it wouldn't be needed. It's tested with made-up posts. Must send: a chemical attack, the killing of a prime
 minister, a neighbor's army crossing into a demilitarized area on its way to Israel, attacks in three cities at once. Must not: a "historic" vote in the
@@ -163,6 +166,42 @@ The sources, the pace, the daily caps, the all-clears, the 5 emails an hour and 
 The tests ask Claude at most 2,200 small questions on the owner's plan, and can't send mail. If a case fails, the instructions are changed and all
 cases are run again. A case is never changed to make it pass, and what still fails is reported as failing.
 
+## Results
+
+Measured on 24 Dec 2026 with the final wording and Claude alone, at the pace of the live service. **Gemini has not been through the replay.**
+
+| | Result |
+|---|---|
+| Must send, 13 cases | in all 13 the email about the event came in time, 4 to 15 seconds after the post it's about. By the tool's strict count 12 pass and `oct7` fails |
+| Must not send, 28 cases | 25 send nothing, **3 send**: `iran-warnings`, `lebanon-entry`, `iran-strike` |
+| Three ordinary days, 17–19 Nov 2026 | no email, 282 questions (the first day from 01:00) |
+| The deciding post of each must-send case, asked 5 more times | 64 of 65 answers are over the bar of 45. The one under it, 35, is the Dead Sea; the other four gave it 70 to 75 |
+| Speed | half the answers within 2.1 seconds, 95 of 100 within 6.5, the slowest 11.3; the limit is 20. The longer background slows nothing that matters |
+
+When the emails came: 7 Oct 2023, barrage 06:30 and infiltration 07:03; the Dead Sea 11:04; the Golan 13:49; the Syrian border 21:59; Damascus 02:50;
+the missiles from Iran 19:31.
+
+**What fails, and stays reported as failing:**
+
+- `oct7`: the case starts at 07:00 with no event open, so the first email, at 07:00, is about the rockets. The infiltration's own email comes at 07:03, 15 seconds after the
+  first report. The case wants the first email to be about the infiltration.
+- `iran-warnings`, 1 Oct 2024, 18:00–19:00: emails at 18:19 (blasts heard in the Sharon), 18:27 (launches at the center) and 18:57 (the warning that Iran's fire may be wide,
+  taken for the attack). The real attack came at 19:31.
+- `lebanon-entry`, 1 Oct 2024, 02:53: a drone shot down off the coast, with blasts heard in greater Tel Aviv, taken for a wide attack.
+- `iran-strike`, 13 Jun 2025, 03:00: sirens in greater Tel Aviv and Jerusalem, which were sounded because Israel had struck.
+
+All three are nights on which Israel really was at war with Iran or Lebanon. **One wide attack can also send more than one first email:** three for the missiles of 1 Oct 2024.
+
+**What the wording needed.** With the approved wording, 3 of the 13 sent nothing or the wrong thing: `sure` was read as "how likely is this to be true", so first
+reports got 35 to 45. The new line about `sure`, and examples for a squad near the border and for sirens in the center and elsewhere at once, fixed that. The table under "The new rule" didn't change.
+
+**Less was run than planned,** to stay within 2,200 questions (about 2,170 were used). One pass over the cases takes about 1,360 questions, far more than the plan assumed. So:
+three ordinary days and not two weeks; the deciding posts repeated, and not whole cases; `hebron` and `iran-strike` read in groups of 10 minutes, like the ordinary days. The made-up cases were
+written by the same hand as the instructions, and the wording was tuned on the same cases that measure it. Only the three days, and the must-not cases that weren't tuned on, are fresh.
+
+**Gemini** was asked once, by hand, about 20 of these posts, all in one request, which isn't how the service asks. All 9 that must not send got 0, and 10 of the 11 that must send got 90 or more, over its bar of 84.5.
+The first report from Urim junction on 7 Oct got 0. That's a hint, not a test.
+
 ## Going live
 
 The work stays on its branch. Merging is the owner's step. Until Gemini has passed too, going live means either waiting or setting its dial to 0 and
@@ -170,8 +209,8 @@ running on Claude alone. **[call]**
 
 ## Known limits
 
-- **No promise about the first report.** Claude gave the same Golan report 45 to 75 in earlier runs, with the bar at 45. The new
-  instructions aim to raise it; the replay shows whether they do.
+- **No promise about the first report.** Scores vary from one asking to the next. The Golan report, 45 to 75 in earlier runs, now gets 82 to 85, but the Dead Sea got 35
+  once in five, under the bar of 45. Then the alert waits for a second channel or a later post.
 - **Part 4 is a judgment, not a rule.** It can miss something new, or send for something that only sounds extreme. And a post that holds none of the words above
   never reaches the engines, so something truly new is seen only once some channel uses one of them.
 - Suspicions count, so false alarms remain. From 1 Nov to 22 Dec 2026 the rule means two alerts: the Golan, and the

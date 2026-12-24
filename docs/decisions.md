@@ -28,6 +28,11 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | Gemini may write up to 4,000 tokens, not 2,000 | a cut-off answer is lost whole | none known |
 | Posts over an hour old aren't shown to the engines | simpler; matters only for two hours after a start | less background then |
 | Gemini's dial is at 20, not 50, so it must be 84.5 sure, not 60 | the owner found the alert of 23 Dec, a road closed over a suspicious car, not extreme enough. Asked again on 24 Dec, Gemini gave it 80, and gave 90 or 95 to the first reports from Urim, Tekoa and Yehuda junction | a real event that Gemini scores from 69.5 to 84 waits for a second channel, unless Claude sends it. Few posts were asked about, once each |
+| `sure` is how well a report fits the rule, not how likely it is to be true | else first reports got 35 to 45, under Claude's bar of 45, and the start of 7 Oct sent nothing | a false first report sends an alert |
+| Rockets or sirens in the center and in another area at once count as the start of a wide attack | the first post of 7 Oct, at 06:30, says only that | on a night of war it can send too early: it did on 13 Jun 2025, after Israel's own strike |
+| The engines see up to 40 earlier posts of the last hour, not 10 | the first of two communities must still be in sight | longer questions |
+| A collapse next door, a wide attack and "anything else" have areas of their own | in the same area within the hour they would swallow an infiltration, or be swallowed | a second email about one attack |
+| `פיגוע ירי` is no longer a strict phrase; a fallen regime and missiles from Iran are | shootings alone no longer count | with both engines out, a shooting that is an infiltration needs another phrase to send |
 | A dial's middle under 10 is refused | the dial would work backwards | none known |
 | From the second failed try in a row to load older pages, what was loaded is used | a busy channel would be blind during an attack | a gap in older posts |
 
