@@ -37,6 +37,9 @@ export interface EmailRow {
   state: EmailState; broadcastId: string | null; createdAt: number; sentAt: number | null; attempts: number
 }
 
+// An alert as the page shows it. `source` is the id in the sources file, and `at` the time of the post.
+export interface Alert { subject: string; source: string; at: number }
+
 // Someone who asked to join and got a link.
 export interface PendingRow { tokenHash: string; email: string | null; createdAt: number; confirmedAt: number | null }
 
@@ -257,6 +260,16 @@ export class Store {
   emailsSince(since: number): EmailRow[] {
     return this.all('SELECT * FROM emails WHERE createdAt >= ? ORDER BY createdAt, id', since)
       .map(row => ({ ...row }) as EmailRow)
+  }
+
+  // The first emails that went out, each with the post that sent it. Newest post first.
+  lastAlerts(count: number): Alert[] {
+    return this.all(
+      `SELECT e.subject, p.source, p.at FROM emails e
+       JOIN answers a ON a.rowid = (SELECT min(rowid) FROM answers WHERE eventId = e.eventId AND outcome = 'email')
+       JOIN posts p ON p.source = a.source AND p.id = a.postId
+       WHERE e.kind = 'first' AND e.state = 'sent' ORDER BY p.at DESC, e.id DESC LIMIT ?`, count)
+      .map(({ subject, source, at }) => ({ subject, source, at }))
   }
 
   close(): void {

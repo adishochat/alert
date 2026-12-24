@@ -116,7 +116,7 @@ export function buildService(parts: Parts): { start(): Promise<void>; stop(): Pr
   })
   const page = settings.publicUrl ? webRoutes({
     settings, signup, isFull: () => subscribers.isFull(), health: () => health.answer(),
-    checkPerson: parts.checkPerson ?? makeTurnstile(settings.turnstileSecret), clock,
+    checkPerson: parts.checkPerson ?? makeTurnstile(settings.turnstileSecret), clock, sources, store,
   }) : []
   const tidy = () => guarded('tidying the list failing', () => settings.signupOpen ? subscribers.tidy() : undefined)
   const cleanUp = () => guarded('cleaning up sign-ups failing', () => signup.cleanUp())
