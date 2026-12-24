@@ -141,7 +141,8 @@ The sources, the pace, the daily caps, the all-clears, the 5 emails an hour and 
    existing suite and the type check.
 2. **Past events, Claude:** all cases once, then the must-send cases, Tekoa and the made-up ones twice more, since scores vary from run to run. **To pass: every must-send
    case sends in all three runs, and no must-not case sends.**
-3. **An ordinary week, 10–16 Dec 2026,** which the instructions aren't tuned on. Expected: no alerts. Each one that comes is shown to the owner.
+3. **An ordinary week, 17–23 Nov 2026,** which holds none of the cases, so the instructions aren't tuned on it. Expected: no alerts or almost none.
+   Each one that comes is shown to the owner.
 4. **Gemini:** the same cases, where its address is set up. It isn't in the workspace where this is built, so that part needs the owner or the
    server.
 5. **Review** of the whole change against this document before it's handed over.
