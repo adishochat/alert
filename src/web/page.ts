@@ -14,11 +14,12 @@ export interface PageState {
 }
 
 export const ALERTS_SHOWN = 3
+// When the rule in use was merged. What was sent before then followed another rule, and isn't shown.
+export const NEW_RULE_SINCE = Date.parse('2026-12-24T21:52:26Z')
 
-// `sent` are the newest alerts in the database. One that is also among the earlier cases has the same post, so the same time.
+// `sent` are the newest alerts in the database, newest first. The earlier cases are all older.
 export function lastAlerts(sent: readonly Alert[]): Alert[] {
-  const earlier = COPY.alerts.earlier.filter(({ at }) => !sent.some(alert => alert.at === at))
-  return [...sent, ...earlier].sort((a, b) => b.at - a.at).slice(0, ALERTS_SHOWN)
+  return [...sent.filter(({ at }) => at >= NEW_RULE_SINCE), ...COPY.alerts.earlier].slice(0, ALERTS_SHOWN)
 }
 
 const CODE_URL = 'https://github.com/adishochat/alert'

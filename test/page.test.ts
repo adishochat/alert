@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { escapeHtml } from '../src/html.ts'
 import { COPY } from '../src/web/copy.ts'
-import { lastAlerts, renderPage, VERSIONS, watchStatus, type PageState, type Version } from '../src/web/page.ts'
+import { lastAlerts, NEW_RULE_SINCE, renderPage, VERSIONS, watchStatus, type PageState, type Version } from '../src/web/page.ts'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')
 const DOWN = 'המערכת לא פעילה כרגע ולא יישלחו התראות עד שתחזור.'
@@ -49,13 +49,20 @@ test('each alert has its date and time in Israel, and who reported it', () => {
 
 test('the page shows the last three alerts that were sent, and earlier cases only until there are three', () => {
   const { earlier } = COPY.alerts
-  const sent = (n: number) => ({ subject: `alert ${n}`, source: 'ynet', at: earlier[0].at + n })
+  const sent = (n: number) => ({ subject: `alert ${n}`, source: 'ynet', at: NEW_RULE_SINCE + n })
   expect(lastAlerts([])).toEqual(earlier)
-  // The one that was sent before this list was made is in both.
-  expect(lastAlerts([{ ...earlier[0] }])).toEqual(earlier)
   expect(lastAlerts([sent(1)])).toEqual([sent(1), earlier[0], earlier[1]])
+  expect(lastAlerts([sent(2), sent(1)])).toEqual([sent(2), sent(1), earlier[0]])
   expect(lastAlerts([sent(3), sent(2), sent(1)])).toEqual([sent(3), sent(2), sent(1)])
   expect(earlier.map(alert => alert.at)).toEqual(earlier.map(alert => alert.at).toSorted((a, b) => b - a))
+})
+
+test('alerts sent under the rule before are not shown', () => {
+  const { earlier } = COPY.alerts
+  const sent = (at: string) => ({ subject: at, source: 'ynet', at: Date.parse(at) })
+  const car = sent('2026-12-23T12:59:50Z'), north = sent('2026-12-24T21:23:00Z'), first = sent('2026-12-24T21:52:26Z')
+  expect(lastAlerts([north, car])).toEqual(earlier)
+  expect(lastAlerts([first, north, car])).toEqual([first, ...earlier])
 })
 
 test('only the system being down shows on the page, and the form stays', () => {

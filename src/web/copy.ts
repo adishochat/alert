@@ -1,7 +1,7 @@
 // Every Hebrew string on the page.
 export const COPY = {
   title: 'התראה',
-  lead: 'מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות, עד שיהיה שלום במזרח התיכון 🕊️',
+  lead: 'מייל רק כשקורה אירוע ביטחוני חריג, עד שיהיה שלום במזרח התיכון 🕊️',
   form: {
     label: 'כתובת מייל', placeholder: 'name@example.com', button: 'הרשמה',
     wait: 'רגע, בודקים שזו לא תוכנה.', act: 'צריך להשלים את הבדיקה שמעל הכפתור, וההרשמה תמשיך מעצמה.',
@@ -15,12 +15,11 @@ export const COPY = {
   },
   alerts: {
     heading: 'התראות אחרונות מהמערכת', lead: 'לא מאומת',
-    // Shown until three alerts from the database take their place. Only the first of them was emailed. The other two are from
-    // before the service ran: what its own judging, run over the posts of those days on 24 Dec 2026, sent an alert about.
+    // Shown until three alerts from the database take their place. Nobody got an email about them: they are from before the service
+    // ran. Its judging by the rule of 24 Dec 2026, run over the posts of those days, sent an alert about each.
     earlier: [
-      { subject: '🔴 דיווח: רכב חשוד בכביש 1 מעלה אדומים', source: 'ynet', at: 1798030790000 },
-      { subject: '🔴 דיווח: טובאס: מחבל זרק מטען על כוח צה״ל', source: 'חדשות בטחון מהשטח', at: 1797964594000 },
-      { subject: '🔴 דיווח: ירי מרכב סמוך למצפה דני', source: 'הלל ביטון רוזן', at: 1797788535000 },
+      { subject: '🔴 דיווח: חוליה חשודה ליד גבול רמת הגולן', source: 'חדשות ישראל ללא צנזורה', at: 1796846346000 },
+      { subject: '🔴 דיווח: 4 חמושים חשודים בגבול סוריה, כוחות הוקפצו', source: 'קבינט מדיני ביטחוני', at: 1796384962000 },
     ],
   },
   cards: {
