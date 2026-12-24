@@ -24,11 +24,18 @@ test('the shipped dials and limits', () => {
       timeoutSeconds: 20, maxBudgetUsd: 0.02,
     },
     gemini: {
-      dial: 50, middle: 60, model: 'gemini-3.5-flash-lite', effort: 'minimal', dailyCalls: 400, slowAfterCalls: 250,
+      dial: 20, middle: 60, model: 'gemini-3.5-flash-lite', effort: 'minimal', dailyCalls: 400, slowAfterCalls: 250,
       timeoutSeconds: 45, googleDailyLimit: null, maxOutputTokens: 4000,
     },
     openEventGapSeconds: 30, slowGapSeconds: 300,
   })
+})
+
+// What Gemini gave on 24 Dec 2026: 80 to a road closed over a suspicious car, 90 and 95 to first reports of real events.
+test('the shipped Gemini dial is between a suspicious car and a real event', () => {
+  const { dial, middle } = readJudgeConfig('config/judge.json').gemini
+  expect(bar(dial, middle)).toBeGreaterThan(80)
+  expect(bar(dial, middle)).toBeLessThanOrEqual(90)
 })
 
 test('a Google limit of 250 gives 200 calls and slows after 125', () => {
