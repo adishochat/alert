@@ -119,7 +119,7 @@ were published eight hours later. There are no quiet hours: 7 Oct began early on
 forwards to it, because people will type both. **[call]**
 
 From top to bottom **[call]**:
-1. **התראה**, and one line: "מייל רק כשקורה אירוע ביטחוני חריג, במקום כל ההתראות של אפליקציות החדשות, עד שיהיה שלום במזרח התיכון 🕊️"
+1. **התראה**, and one line: "מייל רק כשקורה אירוע ביטחוני חריג, עד שיהיה שלום במזרח התיכון 🕊️"
 2. Only while the system is down: a red line that says so. Beside the title: a button for light or dark, which starts as the device is set.
 3. The form: an email address and a "הרשמה" button. Nothing else is asked. Under it: usually a few emails a week, and a link will be sent
    to confirm.
