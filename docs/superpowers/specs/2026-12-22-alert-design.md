@@ -38,6 +38,8 @@ This is an open-source project in a public repository. **[owner]** License: MIT.
 
 ## What counts as extreme
 
+**Replaced on 24 Dec 2026 by [a new rule](2026-12-24-engine-rule-design.md).** What follows here, up to the next heading, is the first rule, kept for the record.
+
 **The rule [owner]:** armed attackers in Israel or the West Bank, or at the border, right now.
 
 When it's unclear whether something is an attack, but it looks like it's happening now, send. "Now" includes an attack just

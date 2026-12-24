@@ -7,7 +7,8 @@ import { HOUR, MINUTE } from './clock.ts'
 export interface Post { source: string; id: string; at: number; text: string; url: string }
 export type EngineName = 'claude' | 'gemini'
 export type By = EngineName | 'words'
-export type Area = 'north' | 'west_bank' | 'gaza_border' | 'east' | 'center' | 'unknown'
+// The last three before `unknown` are no places: each is for one kind of event, so that it can't merge with an attack nearby.
+export type Area = 'north' | 'west_bank' | 'gaza_border' | 'east' | 'center' | 'neighbor' | 'whole_country' | 'other' | 'unknown'
 export interface EventRow {
   id: number; title: string; area: Area; openedAt: number; lastRelatedAt: number
   waiting: boolean                                  // only weak reports so far; not an alert until a second channel has it
@@ -44,6 +45,8 @@ export interface Alert { subject: string; source: string; at: number }
 export interface PendingRow { tokenHash: string; email: string | null; createdAt: number; confirmedAt: number | null }
 
 const KEPT = 90 * 24 * HOUR
+// Enough for the past hour, also during an event: an engine must still see the first of two attacks when the second comes.
+const BACKGROUND_POSTS = 40
 
 // Only add to this list, and only tables or nullable columns: a rollback runs older code on the newer database.
 const MIGRATIONS = [`
@@ -174,7 +177,7 @@ export class Store {
     const skipped = new Set(except.map(p => JSON.stringify([p.source, p.id])))
     return this.all('SELECT * FROM posts WHERE passed = 1 AND at >= ? ORDER BY at DESC, rowid DESC', since)
       .filter(row => !skipped.has(JSON.stringify([row.source, row.id])))
-      .slice(0, 10).reverse().map(toPost)
+      .slice(0, BACKGROUND_POSTS).reverse().map(toPost)
   }
 
   // The newest related post comes last.

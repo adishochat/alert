@@ -10,10 +10,10 @@ import { makeEngines, readInstructions } from '../src/main.ts'
 import { fetchText, type FetchText } from '../src/reader.ts'
 import { readSettings, type Settings } from '../src/settings.ts'
 import { readSources, type Source } from '../src/sources.ts'
-import type { EngineName } from '../src/store.ts'
+import type { EngineName, Post } from '../src/store.ts'
 import { worthJudging } from '../src/words.ts'
 import { Archive, download, type Span } from './fetch.ts'
-import { moment, readCases, scoreText, SETS, where, type Cases, type Result, type Runs } from './score.ts'
+import { moment, readCases, scoreText, SETS, where, type Case, type Cases, type Result, type Runs } from './score.ts'
 import { Answers, onlyEngine, simulate, unpaced, type Ask, type Run } from './simulate.ts'
 
 const USAGE = `Use one of:
@@ -31,7 +31,8 @@ const GROUP_MINUTES = 10
 const USUAL_MS = { claude: 4_000, gemini: 15_000 }
 const SHOWN = 160
 
-interface Window { name: string; span: Span }
+interface Window { name: string; span: Span; added?: Post[] | undefined }
+const toWindow = ({ name, window, added }: Case): Window => ({ name, span: window, added })
 const hasReplaced = ({ replaced }: Run) => replaced.claude.size + replaced.gemini.size > 0
 
 interface Deps {
@@ -48,10 +49,10 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
   const archive = new Archive(dir, sources)
 
   // Each window three times, each time with a memory of its own. And once more with `askFirst` where answers were replaced.
-  async function runSets(span: Span, isFull: boolean, ask: Ask, askFirst?: Ask): Promise<Result> {
+  async function runSets({ span, added = [] }: Omit<Window, 'name'>, isFull: boolean, ask: Ask, askFirst?: Ask): Promise<Result> {
     const withBackground = { from: span.from - HOUR, to: span.to }
     const missing = archive.missing(withBackground)
-    const posts = archive.posts(withBackground)
+    const posts = [...archive.posts(withBackground), ...added].sort((a, b) => a.at - b.at)
     if (missing.length || !posts.some(post => post.at >= span.from)) return missing
     const base = isFull ? unpaced(config) : config
     const run = async (config: JudgeConfig): Promise<Run> => {
@@ -66,7 +67,7 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
   async function runEach(windows: Window[], isFull: boolean, ask: Ask, note = '') {
     const ran: { window: Window; runs: Runs }[] = [], why = new Set<string>()
     for (const window of windows) {
-      const { name, span } = window, result = await runSets(span, isFull, ask)
+      const { name } = window, result = await runSets(window, isFull, ask)
       if (Array.isArray(result)) {
         print(`${name}: MISSING, ${result.length ? `not downloaded: ${result.join(', ')}` : 'no posts in this window'}`)
         continue
@@ -125,7 +126,7 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
         there.length ? `: ${there.map(post => `${hhmm(post.at)} ${where(post)}`).join(', ')}` : ', so this case can only fail'}`)
     }
 
-    const count = async (windows: Span[], isFull: boolean) => {
+    const count = async (windows: Omit<Window, 'name'>[], isFull: boolean) => {
       const quiet: Ask = async name => ({ raw: { hits: [] }, ms: USUAL_MS[name], tokensIn: 0, tokensOut: 0, failed: [] })
       const results = []
       for (const window of windows) results.push(await runSets(window, isFull, quiet))
@@ -133,16 +134,16 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
       const sum = (name: EngineName) => runs.reduce((total, { both }) => total + both.asked[name], 0)
       return `claude ${sum('claude')}, gemini ${sum('gemini')}`
     }
-    print(`Calls for the cases: ${await count(cases.map(one => one.window), false)}`)
-    print(`Calls for the full run: ${await count([full], true)}`)
+    print(`Calls for the cases: ${await count(cases.map(toWindow), false)}`)
+    print(`Calls for the full run: ${await count([{ span: full }], true)}`)
     print('That is without any event. While one is open, the runs of one engine alone ask questions of their own: at most as many again.')
   }
 
   async function score(): Promise<void> {
     const { ask, askFirst } = answersWith(0)
     const results = []
-    for (const of of cases) results.push({ of, result: await runSets(of.window, false, ask, askFirst) })
-    print(scoreText({ cases: results, full: await runSets(full, true, ask, askFirst), toPrint, config }).trimEnd())
+    for (const of of cases) results.push({ of, result: await runSets(toWindow(of), false, ask, askFirst) })
+    print(scoreText({ cases: results, full: await runSets({ span: full }, true, ask, askFirst), toPrint, config }).trimEnd())
   }
 
   function find(text: string): void {
@@ -160,7 +161,7 @@ export async function replay(args: string[], deps: Deps): Promise<boolean> {
       const unknown = names.filter(name => !cases.some(one => one.name === name))
       if (unknown.length) throw new Error(`No such case: ${unknown.join(', ')}. The cases are: ${cases.map(one => one.name).join(', ')}`)
       const chosen = cases.filter(one => !names.length || names.includes(one.name))
-      return runAnd(chosen.map(({ name, window }) => ({ name, span: window })), false)
+      return runAnd(chosen.map(toWindow), false)
     }
     case 'full':
       return runAnd([{ name: 'full', span: full }], true)

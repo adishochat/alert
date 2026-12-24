@@ -1074,6 +1074,23 @@ test('an unreadable store is reported, not thrown', () => {
   expect(errors).toEqual([new Error('stop')])
 })
 
+// The kinds of events that have an area of their own
+
+test.each<[Area, Area]>([['neighbor', 'north'], ['whole_country', 'gaza_border'], ['other', 'center']])(
+  'after an alert about %s, a new attack in %s sends its own', (first, second) => {
+    emailedEvent(first)
+    wait(20)
+    expect(say('claude', hit(post('b'), 'new', 90, { area: second }))).toEqual(['email'])
+    expect(kinds()).toEqual(['first', 'first'])
+  })
+
+test('a second barrage within the hour sends nothing', () => {
+  emailedEvent('whole_country')
+  wait(20)
+  expect(say('claude', hit(post('b'), 'new', 90, { area: 'whole_country' }))).toEqual(['waits_for_official'])
+  expect(kinds()).toEqual(['first'])
+})
+
 // The cap
 
 // Five emails now, the first about a post of 20 minutes ago.

@@ -24,18 +24,18 @@ test('the shipped dials and limits', () => {
       timeoutSeconds: 20, maxBudgetUsd: 0.02,
     },
     gemini: {
-      dial: 20, middle: 60, model: 'gemini-3.5-flash-lite', effort: 'minimal', dailyCalls: 400, slowAfterCalls: 250,
+      dial: 50, middle: 60, model: 'gemini-3.5-flash-lite', effort: 'minimal', dailyCalls: 400, slowAfterCalls: 250,
       timeoutSeconds: 45, googleDailyLimit: null, maxOutputTokens: 4000,
     },
     openEventGapSeconds: 30, slowGapSeconds: 300,
   })
 })
 
-// What Gemini gave on 24 Dec 2026: 80 to a road closed over a suspicious car, 90 and 95 to first reports of real events.
+// What Gemini gave on 24 Dec 2026 under the new rule: 0 to a road closed over a suspicious car, 85 to 95 to first reports of real events.
 test('the shipped Gemini dial is between a suspicious car and a real event', () => {
   const { dial, middle } = readJudgeConfig('config/judge.json').gemini
-  expect(bar(dial, middle)).toBeGreaterThan(80)
-  expect(bar(dial, middle)).toBeLessThanOrEqual(90)
+  expect(bar(dial, middle)).toBeGreaterThan(0)
+  expect(bar(dial, middle)).toBeLessThanOrEqual(85)
 })
 
 test('a Google limit of 250 gives 200 calls and slows after 125', () => {
@@ -138,11 +138,15 @@ test('the input has at most 10 open events, those with the latest related post',
 })
 
 test('the schema is the tested one', () => {
-  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","area","when","sure","title","official"]}}},"required":["hits"]}')
+  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","neighbor","whole_country","other","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","area","when","sure","title","official"]}}},"required":["hits"]}')
 })
 
 const asked = [post('a', '17:00', 'סוד ראשון'), post('b', '17:01', 'סוד שני')]
 const entry = { id: 0, kind: 'new', event: null, area: 'north', when: 'now', sure: 80, title: 'ירי בצפון', official: false }
+
+test.each(['neighbor', 'whole_country', 'other'])('the area %s is kept', area => {
+  expect(readHits({ hits: [{ ...entry, area }] }, asked).hits).toMatchObject([{ area }])
+})
 
 test('a good entry becomes a hit on its post', () => {
   const { id, ...fields } = entry

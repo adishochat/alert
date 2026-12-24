@@ -12,13 +12,20 @@ It reads ten sources, every 15 seconds to every 2 minutes: eight public Telegram
 A free word check picks the posts worth a closer look. Claude and Gemini each read those, and either one can raise an alert.
 If neither can answer, a short list of strict Hebrew phrases decides.
 
-The rule it follows: **armed attackers in Israel or the West Bank, or at the border, right now.** Warnings, arrests, drills,
-old news and events abroad don't count.
+The rule it follows: **a sudden event that changes the situation, and that Israel didn't plan, right now.** That is one of four:
+
+1. armed attackers crossing the border into Israel, at it or approaching it; a suspicion is enough. In the West Bank, only when two communities or more are infiltrated within about an hour,
+2. the regime or the army of Syria, Lebanon, Jordan or Egypt falling,
+3. the start of a wide attack on Israel,
+4. anything else extreme or massive, also of a kind that never happened before.
+
+Israel's own strikes and operations, single shooting, stabbing or ramming attacks, the usual rockets, warnings, arrests, drills and old news don't count.
 
 You get at most two emails about one event: the first report and then, if it happens, either an all-clear or an official
 word that it got much bigger. There are also caps of 5 alert emails an hour and 10 a day.
 
-The full rules are in the [design](docs/superpowers/specs/2026-12-22-alert-design.md).
+The full rule, and how it did on past events, is in [its design](docs/superpowers/specs/2026-12-24-engine-rule-design.md); the rest is in the
+[first design](docs/superpowers/specs/2026-12-22-alert-design.md).
 
 ## What you need
 
@@ -151,7 +158,7 @@ about Israel. They are in `src/words.ts` and `prompts/`.
 
 ## The two dials
 
-Each engine has a `dial` from 0 to 100 in `config/judge.json`. Claude's is at 50 and Gemini's at 20. Higher means it sends on weaker
+Each engine has a `dial` from 0 to 100 in `config/judge.json`. Both are at 50. Higher means it sends on weaker
 reports. Lower means it must be surer. 0 turns the engine off.
 
 The same file has each engine's model, daily cap and time limit. Restart after a change.
@@ -169,7 +176,7 @@ the reports that sent nothing and why, and how long everything took. It holds ti
 
 The replay runs the service's own judging over past posts, in simulated time, to see which past events would have sent an
 email, how fast, and which harmless posts would have sent one by mistake. It can't send mail.
-**It has no results yet**, so treat the dials as untested.
+The results so far are for Claude alone, in the [design of the rule](docs/superpowers/specs/2026-12-24-engine-rule-design.md). Treat Gemini's dial as untested.
 
 ```sh
 npm run replay -- fetch                    # downloads the past posts, about 20 minutes; stops and goes on where it was
