@@ -47,6 +47,38 @@ test('an English headline about gunmen at the border is worth judging', () => {
   expect(worthJudging('GUNMAN opens fire in Jerusalem')).toBe(true)
 })
 
+// As the channels wrote them.
+test.each([
+  'התרעות על ירי טילים מרצועת עזה לעבר ארצנו במספר רחב של אזורים, גם בגוש דן.',
+  'אזעקות צבע אדום בשעה זו בבת ים, ראשון לציון, שדרות ועוטף עזה',
+  'ניר דבורי דיווח: מטוסו של אסד המריא מדמשק, המורדים טוענים: המשטר נפל',
+  'דיווחים: נשיא סוריה בשאר אל-אסד עזב את דמשק ליעד לא ידוע, משטרו של אסד נפל',
+  'המתקפה האיראנית כעת',
+  'לפני זמן קצר שוגרו טילים מאיראן לשטח מדינת ישראל',
+])('a collapse next door or a wide attack is worth judging: %s', text => {
+  expect(worthJudging(text)).toBe(true)
+})
+
+test.each([
+  'חומר כימי פוזר בתחנת הרכבת', 'ראש הממשלה נחטף', 'התנקשות בראש הממשלה', 'הפסקת חשמל בכל הארץ בעקבות מתקפת סייבר', 'צבא מצרים פלש לסיני',
+  'Assad regime falls', 'Iran fires missile barrage at Israel', 'Chemical release reported in Haifa', 'Prime minister assassinated',
+])('something that never happened before is worth judging: %s', text => {
+  expect(worthJudging(text)).toBe(true)
+})
+
+test('the police are not a regime', () => {
+  expect(worthJudging('המשטרה חסמה את הכביש')).toBe(false)
+  expect(worthJudging('משטרת ישראל נערכת לסוף השבוע')).toBe(false)
+})
+
+test('with both engines out, a fallen regime and missiles from Iran send, and a shooting attack does not', () => {
+  expect(phraseAlert('המורדים טוענים: המשטר נפל')).toBe(true)
+  expect(phraseAlert('משטרו של אסד נפל והמורדים נכנסו לדמשק')).toBe(true)
+  expect(phraseAlert('משטרו של בשאר אסד נפל')).toBe(true)
+  expect(phraseAlert('דובר צה״ל: לפני זמן קצר שוגרו טילים מאיראן לשטח מדינת ישראל')).toBe(true)
+  expect(phraseAlert('פיגוע ירי בצומת בשומרון')).toBe(false)
+})
+
 test('ordinary news is not worth judging', () => {
   expect(worthJudging('מזג האוויר מחר: גשום בצפון')).toBe(false)
   expect(worthJudging('Israel central bank holds interest rates')).toBe(false)

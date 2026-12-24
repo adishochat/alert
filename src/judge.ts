@@ -26,7 +26,7 @@ export class EngineError extends Error {
 }
 
 const KINDS = ['new', 'same', 'bigger', 'cleared'] as const
-const AREAS = ['north', 'west_bank', 'gaza_border', 'east', 'center', 'unknown'] as const
+const AREAS = ['north', 'west_bank', 'gaza_border', 'east', 'center', 'neighbor', 'whole_country', 'other', 'unknown'] as const
 const WHENS = ['now', 'earlier', 'unclear'] as const
 
 export const answerSchema: object = {

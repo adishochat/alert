@@ -78,12 +78,12 @@ test('lastPostId compares numbers', () => {
   expect(s.lastPostId('a')).toBe('90071992547409931')
 })
 
-test('background is the newest 10 that passed the word check, oldest first, without the given ones', () => {
-  const posts = Array.from({ length: 14 }, (_, i) => q('a', String(i), undefined, i))
-  s.addPosts([...posts, { post: post('a', 'unchecked', 13), queue: false }], 0)
-  s.leaveQueue('claude', [post('a', '12')], 'answered')
-  expect(ids(s.background(0, [post('a', '13'), post('b', '11')]))).toEqual(['3', '4', '5', '6', '7', '8', '9', '10', '11', '12'])
-  expect(ids(s.background(12, []))).toEqual(['12', '13'])
+test('background is the newest 40 that passed the word check, oldest first, without the given ones', () => {
+  const posts = Array.from({ length: 44 }, (_, i) => q('a', String(i), undefined, i))
+  s.addPosts([...posts, { post: post('a', 'unchecked', 43), queue: false }], 0)
+  s.leaveQueue('claude', [post('a', '42')], 'answered')
+  expect(ids(s.background(0, [post('a', '43'), post('b', '41')]))).toEqual(Array.from({ length: 40 }, (_, i) => String(i + 3)))
+  expect(ids(s.background(42, []))).toEqual(['42', '43'])
 })
 
 test('an event comes back as it was stored, and takes any change', () => {

@@ -138,11 +138,15 @@ test('the input has at most 10 open events, those with the latest related post',
 })
 
 test('the schema is the tested one', () => {
-  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","area","when","sure","title","official"]}}},"required":["hits"]}')
+  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","neighbor","whole_country","other","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","area","when","sure","title","official"]}}},"required":["hits"]}')
 })
 
 const asked = [post('a', '17:00', 'סוד ראשון'), post('b', '17:01', 'סוד שני')]
 const entry = { id: 0, kind: 'new', event: null, area: 'north', when: 'now', sure: 80, title: 'ירי בצפון', official: false }
+
+test.each(['neighbor', 'whole_country', 'other'])('the area %s is kept', area => {
+  expect(readHits({ hits: [{ ...entry, area }] }, asked).hits).toMatchObject([{ area }])
+})
 
 test('a good entry becomes a hit on its post', () => {
   const { id, ...fields } = entry

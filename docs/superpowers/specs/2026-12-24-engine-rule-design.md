@@ -1,6 +1,6 @@
 # A new rule for the engine: design
 
-Date: 24 Dec 2026 · Status: **waiting for the owner's approval. Nothing is built.**
+Date: 24 Dec 2026 · Status: approved by the owner on 24 Dec 2026
 
 It replaces "What counts as extreme" in the [first design](2026-12-22-alert-design.md). The rest of that design stands.
 
