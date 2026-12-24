@@ -21,7 +21,8 @@ export type Result = Runs | string[]
 
 // With `first`, an email must go out, and the first one must be about one of `posts` ("source/id"): those that report the
 // event, from the first usable report to the next one. Without it, none may.
-export interface Case { name: string; window: Span; first?: Span & { posts: string[] } }
+// `added`: made-up posts, for what never happened. They come among the window's real ones, and their ids are "added-1" and on.
+export interface Case { name: string; window: Span; first?: Span & { posts: string[] }; added?: Post[] }
 // `toPrint`: either answer is fine there.
 export interface Cases { full: Span; cases: Case[]; toPrint: Case[] }
 
@@ -39,7 +40,11 @@ export function readCases(path: string): Cases {
   type Times = [from: string, to: string]
   const file: { full: Times; mustSend: any[]; mustNot: any[]; toPrint: any[] } = JSON.parse(readFileSync(path, 'utf8'))
   const span = ([from, to]: Times): Span => ({ from: israelTime(from), to: israelTime(to) })
-  const window = ({ name, window }: { name: string; window: Times }): Case => ({ name, window: span(window) })
+  type Added = { source: string; at: string; text: string }[]
+  const window = ({ name, window, added }: { name: string; window: Times; added?: Added }): Case => ({
+    name, window: span(window),
+    ...(added && { added: added.map(({ source, at, text }, i) => ({ source, id: `added-${i + 1}`, at: israelTime(at), text, url: '' })) }),
+  })
   const mustSend = file.mustSend.map(one => {
     const { from, to } = span(one.first)
     return { ...window(one), first: { from, to: to + MINUTE, posts: one.posts } }      // all of the last minute

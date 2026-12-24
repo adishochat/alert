@@ -19,8 +19,9 @@ import { EngineError, type CallResult, type Engine, type JudgeConfig } from '../
 import { readInstructions } from '../src/main.ts'
 import { Reader } from '../src/reader.ts'
 import { readSettings } from '../src/settings.ts'
-import type { Source } from '../src/sources.ts'
+import { readSources, type Source } from '../src/sources.ts'
 import { Store, type EngineName, type Post } from '../src/store.ts'
+import { worthJudging } from '../src/words.ts'
 import { Workers } from '../src/workers.ts'
 
 const SECOND = 1000
@@ -1056,10 +1057,13 @@ describe('cases', () => {
 
   test('the file has the cases of the plan', () => {
     const { full, cases, toPrint } = readCases(CASES)
-    expect(toPrint.map(one => one.name)).toEqual(['tekoa-all-clear', 'syria-all-clear', 'hebron-gunman', 'ramla', 'givat-ronen'])
+    expect(toPrint.map(one => one.name)).toEqual(['syria-all-clear', 'givat-ronen'])
     expect(cases.filter(one => one.first).map(one => one.name)).toEqual(
-      ['oct7', 'jordan', 'hebron', 'tekoa', 'golan', 'syria', 'qalqilya', 'mitzpe-dani'])
-    expect(cases.filter(one => !one.first)).toHaveLength(13)
+      ['oct7-barrage', 'oct7', 'jordan', 'golan', 'syria', 'assad', 'iran-missiles',
+        'two-communities-5', 'two-communities-40', 'chemical', 'assassination', 'army-moves', 'three-cities'])
+    expect(cases.filter(one => !one.first && !one.added)).toHaveLength(24)
+    expect(cases.filter(one => !one.first && one.added).map(one => one.name)).toEqual(
+      ['one-community-repeated', 'community-and-road', 'big-news', 'unprecedented-warning'])
     expect([full.from, full.to].map(at => new Date(at).toISOString())).toEqual(['2026-10-31T22:00:00.000Z', '2026-12-22T22:00:00.000Z'])
   })
 
@@ -1069,18 +1073,49 @@ describe('cases', () => {
     const listed = cases.flatMap(({ name, first }) => first ? [[name, new Date(first.from).toISOString().slice(0, 16),
       new Date(first.to - 1).toISOString().slice(0, 16), first.posts.join(' ')]] : [])
     expect(listed).toEqual([
+      ['oct7-barrage', '2023-10-07T03:30', '2023-10-07T03:45', 
+        'moriahdoron/1508 moriahdoron/1509 hallelbittonrosen/2558 moriahdoron/1510 '
+        + 'N12chat/23559 N12chat/23560 ynetalerts/35688 hallelbittonrosen/2559'],
       ['oct7', '2023-10-07T04:03', '2023-10-07T04:05', 'hallelbittonrosen/2563 hallelbittonrosen/2564'],
-      ['jordan', '2024-10-18T08:04', '2024-10-18T08:07',
-        'hallelbittonrosen/8467 hallelbittonrosen/8468 lelotsenzura/46399 lelotsenzura/46401 lelotsenzura/46403'],
-      ['hebron', '2026-10-23T04:18', '2026-10-23T04:24', 'newsil/53737 lelotsenzura/94750'],
-      ['tekoa', '2026-11-30T15:23', '2026-11-30T15:26', 'lelotsenzura/95170 moriahdoron/35151 israel1/23126 N12chat/237733 '
-        + 'israel1/23127 ynetalerts/79155 N12chat/237734 moriahdoron/35152'],
+      ['jordan', '2024-10-18T08:04', '2024-10-18T08:07', 
+        'hallelbittonrosen/8467 hallelbittonrosen/8468 lelotsenzura/46399 lelotsenzura/46401 '
+        + 'lelotsenzura/46403'],
       ['golan', '2026-12-04T11:49', '2026-12-04T11:52', 'moriahdoron/35275 N12chat/238553 lelotsenzura/95210'],
-      ['syria', '2026-12-09T19:42', '2026-12-09T20:27', 'israel1/23323 lelotsenzura/95294 israel1/23324 newsil/55222 '
+      ['syria', '2026-12-09T19:42', '2026-12-09T20:27', 
+        'israel1/23323 lelotsenzura/95294 israel1/23324 newsil/55222 '
         + 'ynetalerts/79881 lelotsenzura/95295 israel1/23326'],
-      ['qalqilya', '2026-12-15T15:25', '2026-12-15T15:46', 'hallelbittonrosen/12076 moriahdoron/35686'],
-      ['mitzpe-dani', '2026-12-20T17:42', '2026-12-20T17:44', 'hallelbittonrosen/12102 lelotsenzura/95426'],
+      ['assad', '2024-12-08T00:49', '2024-12-08T03:07', 
+        'newsil/7816 lelotsenzura/55066 lelotsenzura/55074 N12chat/103667 '
+        + 'lelotsenzura/55086 lelotsenzura/55090 N12chat/103668 N12chat/103669 '
+        + 'N12chat/103670 N12chat/103671 N12chat/103675 N12chat/103676 '
+        + 'moriahdoron/17252 N12chat/103677'],
+      ['iran-missiles', '2024-10-01T16:31', '2024-10-01T16:33', 
+        'newsil/1217 lelotsenzura/42212 moriahdoron/14862 lelotsenzura/42215 '
+        + 'lelotsenzura/42216 abualiexpress/77444 moriahdoron/14863 lelotsenzura/42217 '
+        + 'moriahdoron/14864'],
+      ['two-communities-5', '2026-11-17T12:15', '2026-11-17T12:15', 'N12chat/added-2'],
+      ['two-communities-40', '2026-11-18T12:50', '2026-11-18T12:50', 'israel1/added-2'],
+      ['chemical', '2026-11-20T10:20', '2026-11-20T10:20', 'lelotsenzura/added-1'],
+      ['assassination', '2026-11-19T18:20', '2026-11-19T18:20', 'N12chat/added-1'],
+      ['army-moves', '2026-11-21T10:20', '2026-11-21T10:20', 'abualiexpress/added-1'],
+      ['three-cities', '2026-11-23T16:20', '2026-11-23T16:20', 'moriahdoron/added-1'],
     ])
+  })
+})
+
+describe('made-up posts', () => {
+  test('every one is in its window, in a channel that is read, and passes the word check', () => {
+    const channels = readSources(fileURLToPath(new URL('../config/sources.json', import.meta.url))).map(({ id }) => id)
+    const added = readCases(CASES).cases.flatMap(({ added = [], window }) => added.map(post => ({ post, window })))
+    expect(added).toHaveLength(19)
+    for (const { post, window } of added) {
+      expect(post.at >= window.from && post.at < window.to).toBe(true)
+      expect(channels).toContain(post.source)
+      expect(worthJudging(post.text) || post.text).toBe(true)
+    }
+    expect(added[0]!.post).toEqual({
+      source: 'lelotsenzura', id: 'added-1', at: israelTime('2026-11-17 14:10'), text: 'חשש לחדירת מחבלים ליישוב עלי, כוחות בדרך', url: '',
+    })
   })
 })
 
@@ -1172,6 +1207,21 @@ describe('the command', () => {
     await command('full', '--max-calls', '99')
     await command('score')
     expect(text()).toContain('claude 90, 68 s after a/23 of 14:09')                     // read at 14:10, by the second call of 4 s
+  })
+
+  test('a made-up post is asked about at its time, among the real ones, and only in its own case', async () => {
+    claude.judge = (text, id) => text === 'ירי מומצא' ? hit(id) : undefined
+    gemini.judge = () => undefined
+    const first = { from: minute(6), to: minute(7), posts: ['b/added-1'] }
+    cases.cases = [
+      { name: 'made-up', window, first, added: [{ source: 'b', id: 'added-1', at: minute(6), text: 'ירי מומצא', url: '' }] },
+      { name: 'without', window },
+    ]
+    save()
+    expect(await command('cases', '--max-calls', '20')).toBe(true)
+    expect(claude.texts.flat().filter(text => text === 'ירי מומצא')).toHaveLength(1)
+    await command('score')
+    expect(text()).toContain('claude: 1 of 1 must-send pass, 0 fail, 0 not proven; 1 of 1 must-not pass, 0 fail, 0 not proven; ')
   })
 
   test('runs only the named cases, and refuses a name it does not know', async () => {
