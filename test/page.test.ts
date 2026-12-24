@@ -29,6 +29,10 @@ test.each(VERSIONS)("%s shows its strings and no other version's", version => {
   for (const text of [COPY.title, COPY.lead, COPY.code, ...COPY.know]) expect(page).toContain(escapeHtml(text))
 })
 
+test.each(VERSIONS)('the dove is on the page once: %s', version => {
+  expect(seen(render(version, { token: 'x' })).split('🕊').length - 1).toBe(1)
+})
+
 test.each(VERSIONS)('the last alerts show only with the form: %s', version => {
   const page = seen(render(version))
   for (const text of [COPY.alerts.heading, ...ALERTS.map(alert => alert.subject)])
