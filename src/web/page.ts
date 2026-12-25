@@ -138,6 +138,7 @@ padding:0 14px;margin:6px 0 10px;font:inherit;text-align:right}
 input::placeholder{color:var(--soft);opacity:1}
 button{display:block;width:100%;height:48px;border:0;border-radius:24px;background:var(--button);color:#ffffff;font:inherit;font-weight:600;cursor:pointer;margin:0 0 10px}
 form:last-child>button:last-child{margin-bottom:4px}
+main a.button{display:grid;place-items:center;height:48px;margin:10px 0 4px;border-radius:24px;background:var(--button);color:#ffffff;font-weight:600;text-decoration:none}
 button.theme{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:0;border-radius:50%;background:var(--fill);color:var(--text)}
 #wait:empty{margin:0}
 /* Cloudflare's box is never narrower than 300 pixels. */
@@ -200,12 +201,17 @@ function titleOf(version: Version, error?: PageState['error']): string {
   return `${own} · ${COPY.title}`
 }
 
+function shortcut(): string {
+  const { line: words, button, url } = COPY.cards.ok.shortcut
+  return `<p class="apart">${text(words)}</p>\n<a class="button" href="${text(url)}" rel="noopener">${text(button)}</a>\n`
+}
+
 function card(version: Exclude<Version, 'form' | 'accessibility'>, token = ''): string {
   const { heading, lines } = COPY.cards[version]
   const lastClass = version === 'sent' ? ' class="soft"' : version === 'ok' ? ' class="apart"' : ''
   return `<section class="card"><h2 class="big">${heading}</h2>
 ${lines.map((value, i) => `<p${i === lines.length - 1 ? lastClass : ''}>${line(value)}</p>`).join('\n')}
-${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}</section>`
+${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}${version === 'ok' ? shortcut() : ''}</section>`
 }
 
 export function renderPage(state: PageState): string {

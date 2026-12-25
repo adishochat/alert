@@ -38,6 +38,12 @@ export const COPY = {
         'מעכשיו יישלח מייל מהכתובת alert@shochat.app כשיקרה אירוע ביטחוני חריג.',
         'עד שיגיע שלום במזרח התיכון, להתראות.',
       ],
+      // An Apple shortcut that Adi shared, for whoever has an iPhone.
+      shortcut: {
+        line: 'יש לך אייפון? אפשר להוסיף את קיצור הדרך של Apple להתראות.',
+        button: 'הוספת קיצור הדרך',
+        url: 'https://www.icloud.com/shortcuts/cb7b5c096ed54e4d8c6bc2b7cf8bdcc1',
+      },
     },
     full: { heading: 'ההרשמה סגורה כרגע', lines: ['הרשימה מלאה. אפשר לנסות שוב בהמשך.'] },
     busy: { heading: 'ההרשמה סגורה כרגע', lines: ['אפשר לנסות שוב בהמשך.'] },
