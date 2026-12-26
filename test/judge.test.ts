@@ -24,7 +24,7 @@ test('the shipped dials and limits', () => {
       timeoutSeconds: 20, maxBudgetUsd: 0.02,
     },
     gemini: {
-      dial: 50, middle: 60, model: 'gemini-3.5-flash-lite', effort: 'minimal', dailyCalls: 400, slowAfterCalls: 250,
+      dial: 50, middle: 80, model: 'gemini-3.5-flash-lite', effort: 'minimal', dailyCalls: 400, slowAfterCalls: 250,
       timeoutSeconds: 45, googleDailyLimit: null, maxOutputTokens: 4000,
     },
     openEventGapSeconds: 30, slowGapSeconds: 300,
