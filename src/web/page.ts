@@ -17,9 +17,21 @@ export const ALERTS_SHOWN = 3
 // When the rule in use was merged. What was sent before then followed another rule, and isn't shown.
 export const NEW_RULE_SINCE = Date.parse('2026-12-24T21:52:26Z')
 
+// Sent alerts that the owner took off the page. Each is known by its subject and the minute of its first post, the time
+// the page shows, so a later alert with the same words still shows.
+export const HIDDEN: readonly { subject: string; minute: string }[] = [
+  // 26 Dec 2026, 19:59, from Gemini alone: a shooting with no sign of the border or of attackers.
+  { subject: '🔴 דיווח: פצוע קשה מירי בגליל', minute: '2026-12-26T17:59:00Z' },
+]
+const MINUTE = 60_000
+const isHidden = ({ subject, at }: Alert) =>
+  HIDDEN.some(hidden => hidden.subject === subject && at - at % MINUTE === Date.parse(hidden.minute))
+// Asked of the database, so that the hidden ones don't leave the list short.
+export const ALERTS_ASKED = ALERTS_SHOWN + HIDDEN.length
+
 // `sent` are the newest alerts in the database, newest first. The earlier cases are all older.
 export function lastAlerts(sent: readonly Alert[]): Alert[] {
-  return [...sent.filter(({ at }) => at >= NEW_RULE_SINCE), ...COPY.alerts.earlier].slice(0, ALERTS_SHOWN)
+  return [...sent.filter(alert => alert.at >= NEW_RULE_SINCE && !isHidden(alert)), ...COPY.alerts.earlier].slice(0, ALERTS_SHOWN)
 }
 
 const CODE_URL = 'https://github.com/adishochat/alert'
