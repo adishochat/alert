@@ -42,7 +42,7 @@ export const COPY = {
       shortcut: {
         line: 'יש לך אייפון? אפשר להוסיף את קיצור הדרך של Apple להתראות.',
         button: 'הוספת קיצור הדרך',
-        url: 'https://www.icloud.com/shortcuts/cb7b5c096ed54e4d8c6bc2b7cf8bdcc1',
+        url: 'https://www.icloud.com/shortcuts/f040f6f41b46409daeeb6798e4c46a81',
       },
     },
     full: { heading: 'ההרשמה סגורה כרגע', lines: ['הרשימה מלאה. אפשר לנסות שוב בהמשך.'] },
