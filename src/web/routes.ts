@@ -9,7 +9,7 @@ import type { Settings } from '../settings.ts'
 import { cleanEmail, type Signup } from '../signup.ts'
 import { nameOf, type Source } from '../sources.ts'
 import type { Alert, Store } from '../store.ts'
-import { ALERTS_SHOWN, lastAlerts, renderPage, type PageState, type Version } from './page.ts'
+import { ALERTS_ASKED, lastAlerts, renderPage, type PageState, type Version } from './page.ts'
 import type { CheckPerson } from './turnstile.ts'
 
 const BODY_LIMIT = 4096
@@ -25,7 +25,7 @@ export function webRoutes({ settings, signup, isFull, health, checkPerson, clock
   function alerts(): Alert[] {
     let sent: Alert[] = []
     try {
-      sent = store.lastAlerts(ALERTS_SHOWN).map(alert => ({ ...alert, source: nameOf(sources, alert.source) }))
+      sent = store.lastAlerts(ALERTS_ASKED).map(alert => ({ ...alert, source: nameOf(sources, alert.source) }))
     } catch {
       // The page is worth more than its list.
     }

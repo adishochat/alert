@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { escapeHtml } from '../src/html.ts'
 import { COPY } from '../src/web/copy.ts'
-import { lastAlerts, NEW_RULE_SINCE, renderPage, VERSIONS, watchStatus, type PageState, type Version } from '../src/web/page.ts'
+import { HIDDEN, lastAlerts, NEW_RULE_SINCE, renderPage, VERSIONS, watchStatus, type PageState, type Version } from '../src/web/page.ts'
 
 const NOW = Date.parse('2026-12-22T12:00:00Z')
 const DOWN = 'המערכת לא פעילה כרגע ולא יישלחו התראות עד שתחזור.'
@@ -70,6 +70,17 @@ test('alerts sent under the rule before are not shown', () => {
   const car = sent('2026-12-23T12:59:50Z'), north = sent('2026-12-24T21:23:00Z'), first = sent('2026-12-24T21:52:26Z')
   expect(lastAlerts([north, car])).toEqual(earlier)
   expect(lastAlerts([first, north, car])).toEqual([first, ...earlier])
+})
+
+test('an alert the owner took off is not shown, but another with the same words at another time is', () => {
+  const { earlier } = COPY.alerts
+  const galilee = '🔴 דיווח: פצוע קשה מירי בגליל'
+  const at = (iso: string) => ({ subject: galilee, source: 'ynet', at: Date.parse(iso) })
+  const syria = { subject: '🔴 דיווח: ירי בסמוך למוצב צה"ל בדרום סוריה', source: 'ch', at: Date.parse('2026-12-26T22:41:00Z') }
+  expect(HIDDEN.map(hidden => hidden.subject)).toContain(galilee)
+  expect(lastAlerts([syria, at('2026-12-26T17:59:42Z')])).toEqual([syria, ...earlier])
+  const later = at('2027-01-05T10:00:00Z')
+  expect(lastAlerts([later, syria, at('2026-12-26T17:59:00Z')])).toEqual([later, syria, earlier[0]])
 })
 
 test('only the system being down shows on the page, and the form stays', () => {
