@@ -144,6 +144,7 @@ button.theme{flex:none;display:grid;place-items:center;width:44px;height:44px;ma
 /* Cloudflare's box is never narrower than 300 pixels. */
 @media(max-width:371px){.cf-turnstile{margin:0 calc((100% - 300px)/2)}}
 main a{color:var(--focus)}
+main h1 a{color:inherit;text-decoration:none}
 button:disabled{opacity:.6;cursor:default}
 input:focus-visible,button:focus-visible,main a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .wave{display:block;width:100%;height:20px;margin-bottom:-1px;fill:var(--band)}
@@ -201,8 +202,11 @@ function titleOf(version: Version, error?: PageState['error']): string {
   return `${own} · ${COPY.title}`
 }
 
+// The pages for an address that is on the list.
+const WITH_SHORTCUT: readonly Version[] = ['ok', 'already']
+
 function shortcut(): string {
-  const { line: words, button, url } = COPY.cards.ok.shortcut
+  const { line: words, button, url } = COPY.shortcut
   return `<p class="apart">${text(words)}</p>\n<a class="button" href="${text(url)}" rel="noopener">${text(button)}</a>\n`
 }
 
@@ -211,7 +215,7 @@ function card(version: Exclude<Version, 'form' | 'accessibility'>, token = ''): 
   const lastClass = version === 'sent' ? ' class="soft"' : version === 'ok' ? ' class="apart"' : ''
   return `<section class="card"><h2 class="big">${heading}</h2>
 ${lines.map((value, i) => `<p${i === lines.length - 1 ? lastClass : ''}>${line(value)}</p>`).join('\n')}
-${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}${version === 'ok' ? shortcut() : ''}</section>`
+${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}${WITH_SHORTCUT.includes(version) ? shortcut() : ''}</section>`
 }
 
 export function renderPage(state: PageState): string {
@@ -230,7 +234,7 @@ ${version === 'form' ? '' : '<meta name="robots" content="noindex">\n'}<link rel
 ${version === 'form' ? `<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>\n` : ''}</head>
 <body>
 <main>
-<div class="top"><h1>${COPY.title}</h1><button type="button" class="theme" id="theme" aria-label="${COPY.theme}" hidden>${HALF}</button></div>
+<div class="top"><h1><a href="/"${version === 'form' ? ' aria-current="page"' : ''}>${COPY.title}</a></h1><button type="button" class="theme" id="theme" aria-label="${COPY.theme}" hidden>${HALF}</button></div>
 <p class="lead">${text(COPY.lead)}</p>
 <p class="down" id="down" role="status">${isDown ? COPY.down : ''}</p>
 ${version === 'form' ? form(state) : version === 'accessibility' ? statement(state.contact) : card(version, state.token)}

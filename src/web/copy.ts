@@ -38,12 +38,6 @@ export const COPY = {
         'מעכשיו יישלח מייל מהכתובת alert@shochat.app כשיקרה אירוע ביטחוני חריג.',
         'עד שיגיע שלום במזרח התיכון, להתראות.',
       ],
-      // An Apple shortcut that Adi shared, for whoever has an iPhone.
-      shortcut: {
-        line: 'יש לך אייפון? אפשר להוסיף את קיצור הדרך של Apple להתראות.',
-        button: 'הוספת קיצור הדרך',
-        url: 'https://www.icloud.com/shortcuts/f040f6f41b46409daeeb6798e4c46a81',
-      },
     },
     full: { heading: 'ההרשמה סגורה כרגע', lines: ['הרשימה מלאה. אפשר לנסות שוב בהמשך.'] },
     busy: { heading: 'ההרשמה סגורה כרגע', lines: ['אפשר לנסות שוב בהמשך.'] },
@@ -78,6 +72,12 @@ export const COPY = {
       email: 'במייל:', github: 'דיווח ב-GitHub', note: '(גלוי לכולם, ודורש חשבון)',
     },
     updated: 'ההצהרה עודכנה ב-23 בדצמבר 2026.', back: 'לעמוד הראשי',
+  },
+  // An Apple shortcut that Adi shared, for whoever has an iPhone. Shown once the address is on the list.
+  shortcut: {
+    line: 'יש לך אייפון? אפשר להוסיף את קיצור הדרך של Apple להתראות.',
+    button: 'הוספת קיצור הדרך',
+    url: 'https://www.icloud.com/shortcuts/f040f6f41b46409daeeb6798e4c46a81',
   },
   know: ['חלק מהמיילים יתבררו כשגויים.', 'הכתובת משמשת רק לשליחת ההתראות.'],
   code: 'קוד פתוח ב-GitHub',
