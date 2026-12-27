@@ -40,6 +40,11 @@ test.each(VERSIONS)('the Apple shortcut is offered only once the address is on t
   expect(seen(page).includes(line)).toBe(onList)
 })
 
+test.each(VERSIONS)('the title leads back to the main page: %s', version => {
+  const current = version === 'form' ? ' aria-current="page"' : ''
+  expect(render(version, { token: 'x' })).toContain(`<h1><a href="/"${current}>${COPY.title}</a></h1>`)
+})
+
 test.each(VERSIONS)('the last alerts show only with the form: %s', version => {
   const page = seen(render(version))
   for (const text of [COPY.alerts.heading, ...ALERTS.map(alert => alert.subject)])
