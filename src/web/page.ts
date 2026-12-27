@@ -201,8 +201,11 @@ function titleOf(version: Version, error?: PageState['error']): string {
   return `${own} · ${COPY.title}`
 }
 
+// The pages for an address that is on the list.
+const WITH_SHORTCUT: readonly Version[] = ['ok', 'already']
+
 function shortcut(): string {
-  const { line: words, button, url } = COPY.cards.ok.shortcut
+  const { line: words, button, url } = COPY.shortcut
   return `<p class="apart">${text(words)}</p>\n<a class="button" href="${text(url)}" rel="noopener">${text(button)}</a>\n`
 }
 
@@ -211,7 +214,7 @@ function card(version: Exclude<Version, 'form' | 'accessibility'>, token = ''): 
   const lastClass = version === 'sent' ? ' class="soft"' : version === 'ok' ? ' class="apart"' : ''
   return `<section class="card"><h2 class="big">${heading}</h2>
 ${lines.map((value, i) => `<p${i === lines.length - 1 ? lastClass : ''}>${line(value)}</p>`).join('\n')}
-${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}${version === 'ok' ? shortcut() : ''}</section>`
+${version === 'confirm' ? `<form method="post" action="/confirm"><input type="hidden" name="t" value="${text(token)}"><button>${COPY.cards.confirm.button}</button></form>\n` : ''}${WITH_SHORTCUT.includes(version) ? shortcut() : ''}</section>`
 }
 
 export function renderPage(state: PageState): string {

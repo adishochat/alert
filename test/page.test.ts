@@ -33,11 +33,11 @@ test.each(VERSIONS)('the dove is on the page once: %s', version => {
   expect(seen(render(version, { token: 'x' })).split('🕊').length - 1).toBe(1)
 })
 
-test.each(VERSIONS)('the Apple shortcut is offered only once the sign-up is confirmed: %s', version => {
-  const { line, button, url } = COPY.cards.ok.shortcut
-  const page = render(version, { token: 'x' })
-  expect(page.includes(`<a class="button" href="${url}" rel="noopener">${button}</a>`)).toBe(version === 'ok')
-  expect(seen(page).includes(line)).toBe(version === 'ok')
+test.each(VERSIONS)('the Apple shortcut is offered only once the address is on the list: %s', version => {
+  const { line, button, url } = COPY.shortcut
+  const page = render(version, { token: 'x' }), onList = version === 'ok' || version === 'already'
+  expect(page.includes(`<a class="button" href="${url}" rel="noopener">${button}</a>`)).toBe(onList)
+  expect(seen(page).includes(line)).toBe(onList)
 })
 
 test.each(VERSIONS)('the last alerts show only with the form: %s', version => {
