@@ -52,8 +52,7 @@ test('first report', () => {
   expect(m.html).toContain(m.preview)
   inBoth(m, [
     'דיווח ראשוני, לא מאומת', '13:49 · קבינט מדיני ביטחוני', 'לדיווח המקורי',
-    'מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.', 'זוהה על ידי: Claude',
-    'המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.', 'הסרה מהרשימה', UNSUBSCRIBE,
+    'זוהה על ידי: Claude', 'הסרה מהרשימה', UNSUBSCRIBE,
   ])
   expect(m.html).toContain('<html lang="he" dir="rtl">')
   expect(m.html).not.toContain('המייל הראשון')
@@ -67,10 +66,8 @@ test('the plain text has everything in order', () => {
     '> "לפני זמן קצר זוהו 4 חשודים חמושים באזור גבול סוריה-ישראל,',
     '> במרחק מאות מטרים מהגבול. כוחות רבים קפצו למקום"', '',
     'לדיווח המקורי: https://t.me/moriahdoron/1', '',
-    'מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.',
     '──────────',
     'זוהה על ידי: Claude',
-    'המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.',
     `הסרה מהרשימה: ${UNSUBSCRIBE}`,
   ].join('\n'))
 })
@@ -84,7 +81,14 @@ test('bigger', () => {
   inBoth(m, [
     'עדכון ממקור רשמי', '07:38 · קבינט מדיני ביטחוני · המייל הראשון נשלח ב-07:03', 'לא יישלחו מיילים נוספים על האירוע הזה.',
   ])
-  expect(m.html).not.toContain('מייל נוסף יישלח')
+})
+
+test('no email promises another one, or says that it is automatic and not official', () => {
+  for (const kind of ['first', 'bigger', 'cleared'] as const) {
+    const { html, text } = render({ kind, firstEmailAt: kind === 'first' ? null : at(13, 40) })
+    expect(html + text).not.toMatch(/מייל נוסף|נשלח אוטומטית|מערכת התרעה|פיקוד העורף/)
+    expect(html).not.toMatch(/<p[^>]*><\/p>/)
+  }
 })
 
 test('cleared', () => {
@@ -310,10 +314,8 @@ const firstText = (byline: string, quote: string[]) => [
   '4 חמושים ליד גבול סוריה, כוחות הוקפצו', byline, '',
   ...quote, '',
   'לדיווח המקורי: https://t.me/moriahdoron/1', '',
-  'מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.',
   '──────────',
   'זוהה על ידי: Claude',
-  'המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.',
   `הסרה מהרשימה: ${UNSUBSCRIBE}`,
 ].join('\n')
 

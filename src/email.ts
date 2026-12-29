@@ -12,11 +12,8 @@ const SUBJECT_MAX = 50, HEADING_MAX = 50, QUOTE_MAX = 300
 const UNSUBSCRIBE = '{{{RESEND_UNSUBSCRIBE_URL}}}'
 
 const LAST_EMAIL = 'לא יישלחו מיילים נוספים על האירוע הזה.'
-const KINDS: Record<EmailKind, { prefix: string; label: string; color: 'red' | 'green'; lead: string; next: string }> = {
-  first: {
-    prefix: '🔴 דיווח: ', label: 'דיווח ראשוני, לא מאומת', color: 'red', lead: 'לא מאומת',
-    next: 'מייל נוסף יישלח רק אם החשש יוסר או אם האירוע יתרחב.',
-  },
+const KINDS: Record<EmailKind, { prefix: string; label: string; color: 'red' | 'green'; lead: string; next?: string }> = {
+  first: { prefix: '🔴 דיווח: ', label: 'דיווח ראשוני, לא מאומת', color: 'red', lead: 'לא מאומת' },
   bigger: { prefix: '🔴 עדכון: ', label: 'עדכון ממקור רשמי', color: 'red', lead: 'עדכון למייל', next: LAST_EMAIL },
   cleared: { prefix: '🟢 הוסר החשש: ', label: 'הוסר החשש', color: 'green', lead: 'בהמשך למייל', next: LAST_EMAIL },
 }
@@ -123,7 +120,6 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
   const quote = quoted(r.post.text)
   const url = /^https:\/\/[^\s\p{Cc}\p{Cf}]+$/u.test(r.post.url) ? r.post.url : null
   const detected = `זוהה על ידי: ${detectedBy(r.by)}`
-  const notOfficial = 'המייל נשלח אוטומטית. זו לא מערכת התרעה רשמית, ויש לפעול לפי הנחיות פיקוד העורף.'
   const button = 'לדיווח המקורי', unsubscribe = 'הסרה מהרשימה'
   const small = `class="secondary" style="margin:8px 0 0;font-size:13px;color:${light.secondary}"`
 
@@ -133,10 +129,9 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
     `<p class="secondary" style="margin:0;font-size:14px;color:${light.secondary}">${asHtml(byline)}</p>`,
     quote && `<div class="quote text" style="margin:16px 0 0;padding:12px 16px;border-radius:8px;font-size:16px;line-height:1.5;background:${light.quote};color:${light.text}">"${asHtml(quote).replaceAll('\n', '<br>')}"</div>`,
     url && `<p style="margin:16px 0 0"><a class="button" href="${asHtml(url)}" style="display:inline-block;padding:12px 24px;border-radius:8px;font-size:16px;font-weight:bold;text-decoration:none;background:${light.button};color:#ffffff">${button}</a></p>`,
-    `<p class="text" style="margin:16px 0;font-size:15px;line-height:1.5;color:${light.text}">${kind.next}</p>`,
-    `<div class="line" style="border-top:1px solid ${light.line}"></div>`,
+    kind.next && `<p class="text" style="margin:16px 0 0;font-size:15px;line-height:1.5;color:${light.text}">${kind.next}</p>`,
+    `<div class="line" style="margin:16px 0 0;border-top:1px solid ${light.line}"></div>`,
     `<p ${small}>${detected}</p>`,
-    `<p ${small}>${notOfficial}</p>`,
     `<p ${small}><a class="secondary" href="${UNSUBSCRIBE}" style="color:${light.secondary}">${unsubscribe}</a></p>`,
   ].filter(Boolean).join('\n')
 
@@ -146,7 +141,7 @@ export function renderAlert(r: EmailRequest, sourceName: string): Rendered {
     // Every line is marked, so that a post can't pass its own lines off as the email's.
     ...(quote ? [`"${asText(quote)}"`.replace(/^/gm, '> '), ''] : []),
     ...(url ? [`${button}: ${asText(url)}`, ''] : []),
-    kind.next, '──────────', detected, notOfficial, `${unsubscribe}: ${UNSUBSCRIBE}`,
+    ...(kind.next ? [kind.next] : []), '──────────', detected, `${unsubscribe}: ${UNSUBSCRIBE}`,
   ].join('\n')
 
   return { subject, preview: asText(preview), html: layout({ title: subject, preview, bodyHtml }), text }
