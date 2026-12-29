@@ -41,6 +41,7 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | Decision | Why | If it's wrong |
 |---|---|---|
 | The second email is labelled "עדכון ממקור רשמי" | only an official statement triggers it, so "confirmed by another source" wasn't true | wording |
+| No email says that another may follow, or that it's automatic and not an official warning | the owner's choice, on 29 Dec 2026 | a reader may not know that this is no official system; a first report still says "דיווח ראשוני, לא מאומת", and the README says the rest |
 | The email names the engines whose reports sent it | the owner turns the dials by it | one line to change |
 | Addresses inside a post are taken out; phone numbers stay | the email should link only to the original report | an address is missing that the original shows |
 | Email headings have their own limit of 50 characters | all-clears were cut | a slightly longer heading |
