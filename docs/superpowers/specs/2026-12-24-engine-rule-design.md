@@ -228,8 +228,12 @@ On 30 Dec 2026 one shooting at a force in southern Syria sent two first reports,
 Asked again, Gemini called its post `same` as the open event, but in `north`, while Claude gave the event `neighbor` in 3 answers of 3. An event takes
 no report from another area, so the second one opened its own. The instructions said that `neighbor` is always for a collapse, but not that it's only for one. Now they do,
 and Claude gave `north` in 36 answers of 36 about that evening's posts; a collapse still got `neighbor`. With one open event, Gemini called the army's
-statement `same`, which sends nothing. The event memory didn't change: an event named across areas still opens a new one, because a second email
-is better than an infiltration lost inside a collapse.
+statement `same`, which sends nothing.
+
+The owner then asked that two events close together need a very good reason to send two emails. So the event memory (`src/events.ts`) changed too: within an hour of
+a report about an alerted event, a `same` or `bigger` that names it belongs to it whatever the area, and another first email needs a report that is at least 80 sure.
+The instructions say the same about `new`. In 4 answers of 4 each, Claude still called an infiltration after a collapse, after a wide barrage and after the shooting in
+Syria `new`, 85 to 90 sure.
 
 Claude's title that evening, "ירי מחבלים על כוח צה"ל בסוריה, מסוקים", wasn't proper Hebrew. The instructions now ask for one headline that reads as a whole, with no loose words
 after a comma.

@@ -22,7 +22,8 @@ The rule it follows: **a sudden event that changes the situation, and that Israe
 Israel's own strikes and operations, single shooting, stabbing or ramming attacks, the usual rockets, warnings, arrests, drills and old news don't count.
 
 You get at most two emails about one event: the first report and then, if it happens, either an all-clear or an official
-word that it got much bigger. There are also caps of 5 alert emails an hour and 10 a day.
+word that it got much bigger. In the hour after an alert, a second one goes out only for a very good reason: a report that
+plainly fits the rule and is clearly about another attack. There are also caps of 5 alert emails an hour and 10 a day.
 
 The full rule, and how it did on past events, is in [its design](docs/superpowers/specs/2026-12-24-engine-rule-design.md); the rest is in the
 [first design](docs/superpowers/specs/2026-12-22-alert-design.md).

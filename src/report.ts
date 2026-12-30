@@ -15,7 +15,8 @@ type Answered = ReturnType<Store['answersBetween']>[number]
 
 const WHY: Record<Exclude<Outcome, 'email' | 'none'>, string> = {
   below_bar: 'below the bar', earlier: 'about something earlier', too_old: 'too old to send',
-  already_sent: 'the event already had both emails', capped: 'the email cap', waits_for_channel: 'waiting for a second channel',
+  already_sent: 'the event already had both emails', capped: 'the email cap',
+  too_close: 'not sure enough so soon after another alert', waits_for_channel: 'waiting for a second channel',
   waits_for_official: 'waiting for an official word', waits_for_engine: 'waiting for the other engine',
 }
 

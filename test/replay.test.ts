@@ -293,7 +293,7 @@ describe('simulated time', () => {
 
   // Quiet times, bursts, posts that fail the word check, a slow engine, answers that can't be read, and every kind of
   // email.
-  const STARTS = [64, 81]                                 // together they have every kind of email
+  const STARTS = [27, 34]                                 // together they have every kind of email
   function busyTimes(start: number): void {
     posts = []
     const reports = ['ירי ליד הגבול', 'מזג האוויר', 'פיגוע בצפון', 'הודעת דובר', 'פצוע מירי', 'חשש לחדירת מחבלים', 'הוסר החשש']

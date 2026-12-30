@@ -6,6 +6,9 @@ export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = H
 // Channels go on repeating a report after it was ruled out, and engines call that `same` or `bigger`: on 30 Nov 2026 one
 // did three minutes later. After this long it's taken for a new attack.
 export const REPEATS_MS = 15 * MINUTE
+// The owner wants a very good reason for a second alert this soon after another. The engines are told to give 80 or more
+// to what plainly fits the rule.
+const CLOSE_MS = HOUR, GOOD_REASON_SURE = 80
 // An event of unknown area, such as an alert by words, could be anywhere, so it takes in other reports only briefly.
 const UNKNOWN_AREA_MS = 10 * MINUTE
 const TOO_OLD_MS = 30 * MINUTE, OTHER_ENGINE_MS = 20_000
@@ -114,7 +117,16 @@ function knownEvent(r: Reading, i: number, hit: Hit, strong: boolean, open: Even
   if (hit.kind === 'new') return undefined
   // The latest event is chosen first and may then turn out to be over: the hit never falls back to an older one.
   const event = hit.event === null ? open.findLast(event => fits(event.area, hit.area)) : namedEvent(r, i, open)
-  return event && fits(event.area, hit.area) && !isOver(event, hit) ? event : undefined
+  if (!event || isOver(event, hit)) return undefined
+  // Two engines can give one attack different areas, so soon after an alert the event's name counts for more than the area.
+  const named = hit.kind !== 'cleared' && alertedCloseTo(r, event, hit)
+  return named || fits(event.area, hit.area) ? event : undefined
+}
+
+// Whether people were alerted about this event, with no all-clear since, and another post reported it within the hour.
+function alertedCloseTo(r: Reading, event: EventRow, hit: Hit): boolean {
+  return event.firstEmailAt !== null && event.secondKind !== 'cleared'
+    && withoutPost(r, event, hit.post).posts.some(other => apart(other.at, hit.post.at) < CLOSE_MS)
 }
 
 // Whether a sure report leaves the event the other engine chose for its post: neither engine can overrule the other, so
@@ -208,6 +220,9 @@ function beforeFirstEmail(r: Reading, hit: Hit, event: EventRow | null, strong: 
   const partner = strong || !event ? null : otherChannelsReport(r, event, hit)
   if (!strong && !partner)
     return { eventId: relate(r, event, hit, event ? {} : { waiting: true }), outcome: 'waits_for_channel' }
+  const goodReason = r.by === 'words' || (strong && hit.sure >= GOOD_REASON_SURE)
+  if (!old && !goodReason && r.d.store.openEvents(hit.post.at).some(other => alertedCloseTo(r, other, hit)))
+    return { eventId: relate(r, event, hit, event ? {} : { waiting: true }), outcome: 'too_close' }
   // From here the event is no longer a mere suspicion, even if its email is held: a later post can still send it.
   const eventId = relate(r, event, hit, { waiting: false })
   if (old) return { eventId, outcome: 'too_old' }

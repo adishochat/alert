@@ -257,9 +257,9 @@ test('"new" in another area is its own event', () => {
   expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 2, kind: 'first' }])
 })
 
-test('"same" with another area is a new event', () => {
+test('"same" with another area is a new event an hour after the last report', () => {
   emailedEvent('west_bank')
-  wait(5)
+  wait(60)
   expect(say('claude', hit(post('b'), 'same', 90, { event: 'e1', area: 'north' }))).toEqual(['email'])
   expect(emails).toMatchObject([{ eventId: 1, kind: 'first' }, { eventId: 2, kind: 'first' }])
 })
@@ -597,9 +597,9 @@ test('an all-clear is not contradicted about the same post while its event is re
   expect(emails).toHaveLength(2)
 })
 
-test.each<Kind>(['same', 'bigger'])('a sure "%s" in another area leaves the event the other engine chose', kind => {
+test.each<Kind>(['same', 'bigger'])('a sure "%s" in another area leaves the event of an hour ago that the other engine chose', kind => {
   emailedEvent('west_bank')
-  wait(20)
+  wait(60)
   const p = post('b')
   say('claude', hit(p, 'new', 35, { area: 'unknown' }))
   expect(say('gemini', hit(p, kind, 95, { event: 'e1' }))).toEqual(['email'])
@@ -621,6 +621,68 @@ test('"cleared" stays with the event the other engine chose, even in another are
   say('claude', officialClear(p, { area: 'west_bank' }))
   expect(say('gemini', officialClear(p, { area: 'north' }))).toEqual(['email'])
   expect(emails[1]).toMatchObject({ eventId: 1, kind: 'cleared', by: ['claude', 'gemini'] })
+})
+
+// A second alert soon after another needs a very good reason
+
+test('two engines that give one shooting different areas send one email', () => {
+  // 30 Dec 2026: Claude put the shooting in Syria in `neighbor`, and Gemini called its own post the same event, in `north`.
+  say('claude', hit(post('a'), 'new', 50, { area: 'neighbor' }))
+  wait(1)
+  expect(say('gemini', hit(post('b'), 'same', 80, { event: 'e1' }))).toEqual(['none'])
+  wait(9)
+  expect(say('gemini', hit(post('c'), 'same', 90, { event: 'e1', official: true }))).toEqual(['none'])
+  expect(kinds()).toEqual(['first'])
+})
+
+test('"same" as another post of the answer is one event, also in another area', () => {
+  expect(say('claude', hit(post('a'), 'new', 90, { area: 'neighbor' }), hit(post('b'), 'same', 90, { event: 'p0' })))
+    .toEqual(['email', 'none'])
+})
+
+test('an official "bigger" in another area is the update of the event it names', () => {
+  emailedEvent('west_bank')
+  wait(20)
+  expect(say('claude', hit(post('b'), 'bigger', 90, { event: 'e1', official: true }))).toEqual(['email'])
+  expect(emails[1]).toMatchObject({ eventId: 1, kind: 'bigger' })
+})
+
+test.each([[59, 79, 'too_close'], [59, 80, 'email'], [60, 79, 'email']] as const)(
+  '%d minutes after an alert, a "new" elsewhere that is %d sure: %s', (minutes, sure, outcome) => {
+    emailedEvent('west_bank')
+    wait(minutes)
+    expect(say('claude', hit(post('b'), 'new', sure))).toEqual([outcome])
+    expect(emails).toHaveLength(outcome === 'email' ? 2 : 1)
+  })
+
+test('soon after an alert, two weak reports elsewhere are not enough', () => {
+  emailedEvent('west_bank')
+  say('claude', hit(post('b'), 'new', 40))
+  expect(say('claude', hit(post('c'), 'same', 40, { event: 'e2' }))).toEqual(['too_close'])
+  expect(emails).toHaveLength(1)
+})
+
+test('a report held back so soon after an alert sends once a surer one follows', () => {
+  emailedEvent('west_bank')
+  say('claude', hit(post('b'), 'new', 60))
+  expect(open()).toMatchObject([{ id: 1 }, { id: 2, waiting: true, firstEmailAt: null }])
+  wait(5)
+  expect(say('claude', hit(post('c'), 'same', 85, { event: 'e2' }))).toEqual(['email'])
+  expect(emails[1]).toMatchObject({ eventId: 2, kind: 'first' })
+})
+
+test('after an all-clear, a new attack needs no better reason than usual', () => {
+  clearedEvent()
+  wait(1)
+  expect(say('claude', hit(post('b'), 'new', 50, { area: 'center' }))).toEqual(['email'])
+})
+
+test('a post the other engine put with an alert of hours ago does not hold back a sure "new"', () => {
+  emailedEvent('west_bank')
+  wait(300)
+  const p = post('b')
+  say('claude', hit(p, 'same', 90, { event: 'e1', area: 'west_bank' }))
+  expect(say('gemini', hit(p, 'new', 70))).toEqual(['email'])
 })
 
 // Alerts by words
@@ -1126,12 +1188,15 @@ test('the eleventh email in a day is held', () => {
 })
 
 test('two weak reports held by the cap are not forgotten', () => {
-  fillTheHour()
-  wait(45)
-  say('claude', hit(post('a'), 'new', 40, { area: 'north' }))
-  const [first, held] = [post('b'), post('c')]
-  say('claude', hit(first, 'new', 40, { area: 'north' }), hit(held, 'same', 40))
-  expect(caps).toBe(2)
+  // The daily cap: under the hourly one, every report is also too close to an alert.
+  for (let i = 0; i < 10; i++) {
+    if (i) wait(150)
+    emailedEvent()
+  }
+  wait(61)
+  say('claude', hit(post('b'), 'new', 40, { area: 'center' }))
+  expect(say('claude', hit(post('c'), 'same', 40, { area: 'center' }))).toEqual(['capped'])
+  expect(caps).toBe(1)
   wait(15)
   expect(open().filter(e => e.firstEmailAt === null)).toMatchObject([{ waiting: false }])
 })
@@ -1321,7 +1386,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
   expect(lost).toEqual([])
   expect(repeated).toEqual([])
   // The runs reached every way an answer can end.
-  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'too_old',
+  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'too_close', 'too_old',
     'waits_for_channel', 'waits_for_engine', 'waits_for_official'])
 }, 120_000)
 
@@ -1341,13 +1406,20 @@ function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>
   const { by, kind, area, outcome } = row
   const sure = by === 'words' || (row.when === 'now' && row.sure >= BARS[by])
   if (!sure || kind === null || kind === 'cleared' || clock - at >= 30 * MINUTE || outcome === 'capped') return false
+  // Whether people were alerted about the event, with no all-clear since, and another post reported it within the hour.
+  const close = (id: number | null) => id !== null && told.has(id)
+    && s.openEvents(at).some(e => e.id === id && e.secondKind !== 'cleared')
+    && before.some(x => x.row.eventId === id && !samePost(x.row, row) && Math.abs(x.at - at) < HOUR)
+  // So soon after an alert, only a report that plainly fits must send another.
+  if (outcome === 'too_close') return by === 'words' || row.sure >= 80 || ![...told.keys()].some(close)
   const event = before.filter(x => x.row.eventId === row.eventId)
   const alerted = (x: AnswerRow) => x.outcome === 'email' && x.kind !== 'cleared'
   if (alerted(row) || event.some(x => samePost(x.row, row) && alerted(x.row))) return false
   const toldAt = told.get(row.eventId ?? -1)
   if (toldAt === undefined) return true
   const others = event.filter(x => !samePost(x.row, row))
-  if (!sameArea(areaOf(others), area)) return true
+  // An engine that names the event soon after its alert is believed, whatever the area.
+  if (!sameArea(areaOf(others), area)) return kind === 'new' || !close(row.eventId)
   // "Same" and "bigger" mean the event itself, however long ago its last report was.
   if (kind !== 'new') return false
   const limit = areaOf(others) === 'unknown' ? 10 * MINUTE : HOUR
