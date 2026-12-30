@@ -33,6 +33,7 @@ owner first. Each says what it costs if it turns out wrong, so it can be changed
 | Rockets or sirens in the center and in another area at once count as the start of a wide attack | the first post of 7 Oct, at 06:30, says only that | on a night of war it can send too early: it did on 13 Jun 2025, after Israel's own strike |
 | The engines see up to 40 earlier posts of the last hour, not 10 | the first of two communities must still be in sight | longer questions |
 | A collapse next door, a wide attack and "anything else" have areas of their own | in the same area within the hour they would swallow an infiltration, or be swallowed | a second email about one attack |
+| An attack on Israeli forces inside Syria or Lebanon is in the area `north`, never `neighbor` | on 30 Dec 2026 the engines gave one shooting different areas, and it sent two first reports | a shooting there and an infiltration in the Golan within the hour count as one event |
 | `פיגוע ירי` is no longer a strict phrase; a fallen regime and missiles from Iran are | shootings alone no longer count | with both engines out, a shooting that is an infiltration needs another phrase to send |
 | A dial's middle under 10 is refused | the dial would work backwards | none known |
 | From the second failed try in a row to load older pages, what was loaded is used | a busy channel would be blind during an attack | a gap in older posts |
