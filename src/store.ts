@@ -20,7 +20,7 @@ export interface EventRow {
 }
 export type Kind = 'new' | 'same' | 'bigger' | 'cleared'
 export type When = 'now' | 'earlier' | 'unclear'
-export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped'
+export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped' | 'too_close'
   | 'waits_for_channel' | 'waits_for_official' | 'waits_for_engine'
 export interface AnswerRow {
   by: By; source: string; postId: string; kind: Kind | null    // null = the engine didn't list the post

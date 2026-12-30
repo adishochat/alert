@@ -79,6 +79,7 @@ In the list of fields:
 - `new`: "an attack in another area" becomes "an event of another of the four kinds, or in another area".
 - `bigger`: also "a collapse or a wide attack was only claimed and is now official".
 - `area`: three values are added: `neighbor` (always for 2), `whole_country` (always for 3) and `other` (always for 4). `gaza_border` also covers the border with Egypt.
+  Since 30 Dec 2026 the three are *only* for those kinds, and an attack on Israeli forces inside Syria or Lebanon is `north` (see "After the first alerts").
 
 - `same`: once a wide attack is open, every siren, launch, hit or casualty of it, anywhere, belongs to it.
 - `sure`: how well the report fits one of the four, not how likely it is to be true. 80 or more when it plainly fits, also as a first, unconfirmed report.
@@ -222,6 +223,20 @@ With the new wording Claude gives the Syrian report 65 to 75, and nothing to the
 Dead Sea's got less than before. Of 65 real posts about southern Syria since 2024, only those about the Golan on 4 Dec 2026 pass it. Gemini, asked by hand once for each post, gives the
 Syrian report 80, exactly its bar, and nothing to the morning's report that a lone attacker had shot and was killed. Bnei Brak and Gaza got nothing from it with a
 slightly earlier wording of the sentence about Syria. The whole replay wasn't run again, and Gemini wasn't asked about the past events.
+
+On 30 Dec 2026 one shooting at a force in southern Syria sent two first reports, at 21:36 (Claude) and 21:38 (Gemini), and an official update at 21:47.
+Asked again, Gemini called its post `same` as the open event, but in `north`, while Claude gave the event `neighbor` in 3 answers of 3. An event takes
+no report from another area, so the second one opened its own. The instructions said that `neighbor` is always for a collapse, but not that it's only for one. Now they do,
+and Claude gave `north` in 36 answers of 36 about that evening's posts; a collapse still got `neighbor`. With one open event, Gemini called the army's
+statement `same`, which sends nothing.
+
+The owner then asked that two events close together need a very good reason to send two emails. So the event memory (`src/events.ts`) changed too: within an hour of
+a report about an alerted event, a `same` or `bigger` that names it belongs to it whatever the area, and another first email needs a report that is at least 80 sure.
+The instructions say the same about `new`. In 4 answers of 4 each, Claude still called an infiltration after a collapse, after a wide barrage and after the shooting in
+Syria `new`, 85 to 90 sure.
+
+Claude's title that evening, "ירי מחבלים על כוח צה"ל בסוריה, מסוקים", wasn't proper Hebrew. The instructions now ask for one headline that reads as a whole, with no loose words
+after a comma.
 
 ## Going live
 
