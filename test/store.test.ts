@@ -187,6 +187,22 @@ test('the last alerts are the first emails that went out, newest post first, wit
   expect(s.lastAlerts(9).map(alert => alert.at)).toEqual([3, 2, 1])
 })
 
+test('recent alerts: the events people were told about since then, oldest first, without those ruled out or never sent', () => {
+  const alerted = (at: number, change: Partial<EventRow> = {}, state: 'sent' | 'new' | 'failed' = 'sent') => {
+    const id = s.insertEvent(event({ title: `alert ${at}`, firstEmailAt: at, ...change }))
+    s.updateEmail(s.insertEmail(email(id, at)), { state })
+    return id
+  }
+  const later = alerted(30, { area: 'east', secondKind: 'bigger' }, 'new'), earlier = alerted(20)
+  alerted(10)
+  alerted(25, { secondKind: 'cleared', clearedAt: 26 })
+  alerted(26, {}, 'failed')
+  s.insertEvent(event())
+  expect(s.recentAlerts(10)).toStrictEqual([
+    { eventId: earlier, title: 'alert 20', area: 'north', at: 20 }, { eventId: later, title: 'alert 30', area: 'east', at: 30 },
+  ])
+})
+
 test('calls are read per engine from a time on', () => {
   const call = { engine: 'claude' as const, at: 10, ms: 2000, error: null, posts: 3, tokensIn: 4000, tokensOut: 450, test: false }
   s.logCall({ ...call, at: 5 })

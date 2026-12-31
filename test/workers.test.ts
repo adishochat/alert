@@ -25,7 +25,7 @@ const dials = (claude: number, gemini: number): JudgeConfig =>
   ({ ...CONFIG, claude: { ...CONFIG.claude, dial: claude }, gemini: { ...CONFIG.gemini, dial: gemini } })
 
 interface Call {
-  at: number; texts: string[]; input: { open_events: { event: string }[]; background: { text: string }[] }; signal: AbortSignal
+  at: number; texts: string[]; input: { open_events: { event: string }[]; recent_alerts: { alert: string }[]; background: { text: string }[] }; signal: AbortSignal
   answer: (...hits: object[]) => void; give: (raw: unknown) => void; fail: (error: unknown) => void
 }
 
@@ -216,6 +216,8 @@ describe('queues', () => {
     expect(gemini.calls[0]!.input.open_events).toEqual([])
     expect(gemini.last.texts).toEqual(['ירי ב'])
     expect(gemini.last.input.open_events.map(event => event.event)).toEqual(['e1'])
+    expect(gemini.calls[0]!.input.recent_alerts).toEqual([])
+    expect(gemini.last.input.recent_alerts.map(alert => alert.alert)).toEqual(['a1'])
     expect(gemini.last.input.background.map(post => post.text)).toEqual(['לפני 58 דקות', 'ירי א'])
   })
 

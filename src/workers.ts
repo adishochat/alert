@@ -1,9 +1,9 @@
 // Asks both engines about the queued posts, each at its own pace and under its own daily cap, and lets the words decide
 // when no engine can answer.
 import { HOUR, israelDay, MINUTE, type Clock } from './clock.ts'
-import { applyAnswer, settleClears, type MemoryDeps } from './events.ts'
+import { applyAnswer, LIKE_MS, settleClears, type MemoryDeps } from './events.ts'
 import { bar, buildInput, EngineError, oneLine, readHits, type CallResult, type Engine, type JudgeConfig } from './judge.ts'
-import type { CallRow, EngineErrorReason, EngineName, EventRow, Post, Store } from './store.ts'
+import type { CallRow, EngineErrorReason, EngineName, EventRow, Post, RecentAlert, Store } from './store.ts'
 import { hasAlarmPhrase, phraseAlert } from './words.ts'
 
 const BATCH_POSTS = 20
@@ -51,7 +51,7 @@ interface Lane {
 }
 
 // What one call is about. The note is how it's logged if it never ends.
-interface Question { posts: Post[]; open: EventRow[]; background: Post[]; note: CallRow }
+interface Question { posts: Post[]; open: EventRow[]; background: Post[]; recent: RecentAlert[]; note: CallRow }
 
 export class Workers {
   private deps: Deps
@@ -253,12 +253,13 @@ export class Workers {
     const { store } = this.deps
     const at = this.now()
     const open = test ? [] : store.openEvents(at), background = test ? [] : store.background(at - HOUR, posts)
+    const recent = test ? [] : store.recentAlerts(at - LIKE_MS)
     // A call counts from the moment it starts, also when a stop or a crash cuts it off.
     const note: CallRow = {
       engine: lane.name, at, ms: 0, error: 'other', posts: posts.length, tokensIn: 0, tokensOut: 0, test,
     }
     store.setValue(noteKey(lane), JSON.stringify(note))
-    return { posts, open, background, note }
+    return { posts, open, background, recent, note }
   }
 
   private logCall(lane: Lane, call: CallRow): void {
@@ -300,10 +301,10 @@ export class Workers {
 
   // One call, its answer applied and the call logged. Returns why it failed, or null; it never throws.
   private async ask(lane: Lane, question: Question, calling: AbortController): Promise<Failure | null> {
-    const { posts, open, background, note } = question, { engine: name, at: askedAt } = note
+    const { posts, open, background, recent, note } = question, { engine: name, at: askedAt } = note
     let result: CallResult | undefined, failure: EngineErrorReason | null = null
     try {
-      result = await this.answerInTime(lane, buildInput(askedAt, posts, open, background), calling)
+      result = await this.answerInTime(lane, buildInput(askedAt, posts, open, background, recent), calling)
       const { hits, dropped } = readHits(result.raw, posts)
       if (dropped.length) this.log('answer entries dropped', { engine: name, dropped })
       // Not in a transaction of its own: askNow and onCap would run before the save.
@@ -405,7 +406,7 @@ export class Workers {
       by: 'words', askedAt: this.now(), posts: [post],
       hits: [{
         post, kind: 'new', event: null, area: 'unknown', when: 'now', sure: 100, title: oneLine(post.text, WORDS_TITLE),
-        official: false,
+        official: false, like: null,
       }],
     })
   }

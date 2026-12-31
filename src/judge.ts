@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { hhmm } from './clock.ts'
 import type { Hit } from './events.ts'
-import type { EngineErrorReason, EngineName, EventRow, Post } from './store.ts'
+import type { EngineErrorReason, EngineName, EventRow, Post, RecentAlert } from './store.ts'
 
 export interface EngineConfig {
   dial: number; middle: number; model: string; effort: string; dailyCalls: number; slowAfterCalls: number; timeoutSeconds: number
@@ -40,13 +40,14 @@ export const answerSchema: object = {
           id: { type: 'integer' },
           kind: { type: 'string', enum: KINDS },
           event: { type: ['string', 'null'] },
+          like: { type: ['string', 'null'] },
           area: { type: 'string', enum: AREAS },
           when: { type: 'string', enum: WHENS },
           sure: { type: 'integer' },
           title: { type: 'string' },
           official: { type: 'boolean' },
         },
-        required: ['id', 'kind', 'event', 'area', 'when', 'sure', 'title', 'official'],
+        required: ['id', 'kind', 'event', 'like', 'area', 'when', 'sure', 'title', 'official'],
       },
     },
   },
@@ -117,23 +118,26 @@ export function bar(dial: number, middle: number): number {
 
 // The input
 
-const POST_CUT = 300, BACKGROUND_CUT = 200, EVENTS_SHOWN = 10
+const POST_CUT = 300, BACKGROUND_CUT = 200, EVENTS_SHOWN = 10, ALERTS_SHOWN = 20
 
 const israelDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit' })
 
-export function buildInput(now: number, posts: Post[], open: EventRow[], background: Post[]): string {
+export function buildInput(now: number, posts: Post[], open: EventRow[], background: Post[], recent: RecentAlert[]): string {
   const asked = new Set(posts.map(postKey))
   const shown = (post: Post, length: number) =>
     ({ at: hhmm(post.at), source: post.source, text: cut(post.text.replace(/\s+/g, ' '), length) })
   return JSON.stringify({
-    now: `${israelDay.format(now)} ${hhmm(now)}`,
+    now: dayAndTime(now),
     open_events: open.toSorted((a, b) => a.lastRelatedAt - b.lastRelatedAt).slice(-EVENTS_SHOWN)
       .map(e => ({ event: `e${e.id}`, title: e.title, opened: hhmm(e.openedAt), last: hhmm(e.lastRelatedAt) })),
+    recent_alerts: recent.slice(-ALERTS_SHOWN)
+      .map(({ eventId, title, area, at }) => ({ alert: `a${eventId}`, at: dayAndTime(at), area, title })),
     background: background.filter(post => !asked.has(postKey(post))).map(post => shown(post, BACKGROUND_CUT)),
     posts: posts.map((post, id) => ({ id, ...shown(post, POST_CUT) })),
   })
 }
 
+const dayAndTime = (at: number) => `${israelDay.format(at)} ${hhmm(at)}`
 const postKey = (post: Post) => JSON.stringify([post.source, post.id])
 
 // Never leaves half of a surrogate pair.
@@ -164,6 +168,7 @@ export function readHits(raw: unknown, posts: Post[]): { hits: Hit[]; dropped: s
     hits.push({
       post, kind, sure,
       event: typeof entry.event === 'string' && /^[ep]\d+$/.test(entry.event) ? entry.event : null,
+      like: typeof entry.like === 'string' && /^a\d+$/.test(entry.like) ? entry.like : null,
       area: AREAS.find(area => area === entry.area) ?? 'unknown',
       when: WHENS.find(when => when === entry.when) ?? 'unclear',
       title: typeof entry.title === 'string' ? oneLine(entry.title) : '',
