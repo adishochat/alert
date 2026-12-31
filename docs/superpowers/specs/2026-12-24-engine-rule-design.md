@@ -252,6 +252,17 @@ The engines knew nothing of that alert, since they see only events of the last 1
 - **Gemini,** asked by hand once each with shortened instructions: it called the shooting of 30 Dec similar, 80 sure, and a suspected infiltration into the Golan not similar, 100 sure.
 - The whole replay wasn't run again.
 
+On 31 Dec 2026 a car that broke through a checkpoint at the airport sent three emails: a first report at 16:13, an all-clear at 16:19, and another first report at 16:47, when
+one more channel told the same thing. Asked again by hand, with shortened instructions, Gemini called that post `same`, named the event and gave the very title of the email. The event memory
+didn't believe it, since 15 minutes after an all-clear every report counted as a new event.
+
+- **What changed:** a `same` that names a ruled-out event belongs to it for an hour after the all-clear, whatever the area. The engines now see `cleared`, the time an event was ruled out, and
+  are told to call danger that is back `new`. A `bigger`, or a `same` that names nothing, still counts as a new event after 15 minutes.
+- **Claude,** with the new instructions, 4 answers each: the airport post would send nothing. Shooters in a terminal after the all-clear, and an exchange of fire, attackers seen in a community
+  and a fresh suspicion in the Golan 18 minutes after one, were `new` in 16 of 16, 75 to 90 sure. Those posts were made up.
+- **Gemini,** asked by hand once each with shortened instructions: the airport post `same`, 20 sure; the exchange of fire and the fresh suspicion `new`, 85 and 80.
+- The whole replay wasn't run again.
+
 ## Going live
 
 The work stays on its branch. Merging is the owner's step. It goes live with both engines, and the owner adjusts Gemini's dial if needed. **[owner]**

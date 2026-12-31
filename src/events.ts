@@ -6,6 +6,9 @@ export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = H
 // Channels go on repeating a report after it was ruled out, and engines call that `same` or `bigger`: on 30 Nov 2026 one
 // did three minutes later. After this long it's taken for a new attack.
 export const REPEATS_MS = 15 * MINUTE
+// A `same` that names the event is believed for longer. The engines see that it was ruled out, and are told to call danger that
+// is back `new`. On 31 Dec 2026 a channel told of a car at the airport 28 minutes after the all-clear, and it became an alert.
+export const NAMED_REPEATS_MS = HOUR
 // The owner wants a very good reason for a second alert this soon after another. The engines are told to give 80 or more
 // to what plainly fits the rule.
 const CLOSE_MS = HOUR, GOOD_REASON_SURE = 80
@@ -119,13 +122,16 @@ function knownEvent(r: Reading, i: number, hit: Hit, strong: boolean, open: Even
   // over.
   const ownId = r.d.store.eventOf(hit.post)
   const own = open.find(event => event.id === ownId)
-  if (own && !isOver(own, hit) && !(strong && leaves(r, own, hit))) return own
+  const pointedAt = hit.event === null ? undefined : namedEvent(r, i, open)
+  if (own && !isOver(own, hit, own === pointedAt) && !(strong && leaves(r, own, hit))) return own
   if (hit.kind === 'new') return undefined
   // The latest event is chosen first and may then turn out to be over: the hit never falls back to an older one.
-  const event = hit.event === null ? open.findLast(event => fits(event.area, hit.area)) : namedEvent(r, i, open)
-  if (!event || isOver(event, hit)) return undefined
-  // Two engines can give one attack different areas, so soon after an alert the event's name counts for more than the area.
+  const event = hit.event === null ? open.findLast(event => fits(event.area, hit.area)) : pointedAt
+  if (!event || isOver(event, hit, event === pointedAt)) return undefined
+  // Two engines can give one attack different areas, so soon after an alert, or after its all-clear, the event's name counts
+  // for more than the area.
   const named = hit.kind !== 'cleared' && alertedCloseTo(r, event, hit)
+    || hit.kind === 'same' && event === pointedAt && event.secondKind === 'cleared'
   return named || fits(event.area, hit.area) ? event : undefined
 }
 
@@ -145,11 +151,12 @@ function leaves(r: Reading, own: EventRow, hit: Hit): boolean {
   return hit.kind === 'new' ? !takesIn(r, own, hit) : !fits(withoutPost(r, own, hit.post).area, hit.area)
 }
 
-// Whether an all-clear has put the event behind us, so that this hit can't belong to it.
-function isOver(event: EventRow, hit: Hit): boolean {
+// Whether an all-clear has put the event behind us, so that this hit can't belong to it. `named`: the hit names this event.
+function isOver(event: EventRow, hit: Hit, named: boolean): boolean {
   if (event.secondKind !== 'cleared' || event.clearedAt === null || hit.kind === 'cleared') return false
   const since = hit.post.at - event.clearedAt
-  return hit.kind === 'new' ? since > 0 : since >= REPEATS_MS
+  if (hit.kind === 'new') return since > 0
+  return since >= (named && hit.kind === 'same' ? NAMED_REPEATS_MS : REPEATS_MS)
 }
 
 // Follows "p3" from post to post. Posts that name each other, or nothing real, name no event.
