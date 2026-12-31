@@ -238,6 +238,20 @@ Syria `new`, 85 to 90 sure.
 Claude's title that evening, "ירי מחבלים על כוח צה"ל בסוריה, מסוקים", wasn't proper Hebrew. The instructions now ask for one headline that reads as a whole, with no loose words
 after a comma.
 
+On 31 Dec 2026 the owner asked that an event count as less extreme when one like it happened lately: the shooting of 30 Dec came three days after the alert of 27 Dec.
+The engines knew nothing of that alert, since they see only events of the last 12 hours.
+
+- **What changed:** the engines now get `recent_alerts`, the alerts of the last 7 days, and name the one an event is like in a new field, `like`. The event memory takes 35 off
+  the score of a first email about it. If an engine named an alert for one post of an event, its later `same` about that event counts as similar too; `bigger` doesn't.
+- **Other ways considered:** only telling the engines to give less, but scores vary from one asking to the next; and going by the area alone, which would also weaken a real
+  infiltration into the Golan.
+- **Claude, the real posts of 30 Dec, with the alert of 27 Dec in view:** nothing would be sent in 20 answers of 20, for four moments of that evening. The posts of 27 Dec, with no alert before
+  them, still pass in 5 of 5, at 55 to 80. Five made-up attacks that go further or are elsewhere, such as an infiltration into the Golan, were never called similar, and got 78 or more in 25 of 25.
+- **The 13 must-send cases,** one post of each, asked 3 times with a Syria alert three days before: never called similar. The scores are like those under the old instructions. The Dead Sea's
+  is as shaky as before: under the bar of 45 in 6 answers of 17, and in 3 of 16 under the old instructions, too few to tell apart.
+- **Gemini,** asked by hand once each with shortened instructions: it called the shooting of 30 Dec similar, 80 sure, and a suspected infiltration into the Golan not similar, 100 sure.
+- The whole replay wasn't run again.
+
 ## Going live
 
 The work stays on its branch. Merging is the owner's step. It goes live with both engines, and the owner adjusts Gemini's dial if needed. **[owner]**

@@ -109,7 +109,7 @@ test('each day shows calls, tokens and failures against each cap', () => {
 test('hits that sent nothing are listed with why', () => {
   const sent = alert('1', NOW - 2 * HOUR)
   const why: [AnswerRow['outcome'], Partial<AnswerRow>, string][] = [
-    ['below_bar', {}, 'below the bar'], ['waits_for_channel', {}, 'waiting for a second channel'],
+    ['below_bar', {}, 'below the bar'], ['similar', {}, 'too much like an alert of the last week'], ['waits_for_channel', {}, 'waiting for a second channel'],
     ['waits_for_official', {}, 'waiting for an official word'], ['waits_for_engine', {}, 'waiting for the other engine'],
     ['earlier', {}, 'about something earlier'], ['too_old', {}, 'too old'], ['already_sent', {}, 'the event already had both emails'],
     ['capped', {}, 'the email cap'], ['none', { kind: 'same', eventId: sent.id }, `part of event ${sent.id}, which was alerted`],

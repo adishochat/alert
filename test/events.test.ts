@@ -49,7 +49,7 @@ function post(source: string, age = 0, text = `דיווח ${posts}`): Post {
 }
 
 const hit = (p: Post, kind: Kind, sure: number, change: Partial<Hit> = {}): Hit =>
-  ({ post: p, kind, sure, event: null, area: 'north', when: 'now', title: `כותרת ${p.id}`, official: false, ...change })
+  ({ post: p, kind, sure, event: null, like: null, area: 'north', when: 'now', title: `כותרת ${p.id}`, official: false, ...change })
 
 // One answer about the posts of these hits, and what was logged for each.
 function say(by: By, ...hits: Hit[]): Outcome[] {
@@ -683,6 +683,112 @@ test('a post the other engine put with an alert of hours ago does not hold back 
   const p = post('b')
   say('claude', hit(p, 'same', 90, { event: 'e1', area: 'west_bank' }))
   expect(say('gemini', hit(p, 'new', 70))).toEqual(['email'])
+})
+
+// An event like one people were alerted about in the last week
+
+const DAY = 24 * 60
+
+test.each([
+  ['claude', 79, 'similar'], ['claude', 80, 'email'], ['gemini', 94, 'similar'], ['gemini', 95, 'email'],
+] as const)('three days after a similar alert, %s at %d: %s', (by, sure, outcome) => {
+  emailedEvent()
+  wait(3 * DAY)
+  expect(say(by, hit(post('b'), 'new', sure, { like: 'a1' }))).toEqual([outcome])
+  expect(emails).toHaveLength(outcome === 'email' ? 2 : 1)
+})
+
+test('the lowered score still needs a report about now', () => {
+  emailedEvent()
+  wait(DAY)
+  expect(say('claude', hit(post('b'), 'new', 90, { like: 'a1', when: 'unclear' }))).toEqual(['similar'])
+})
+
+test.each([[7 * DAY - 1, 'similar'], [7 * DAY, 'email']] as const)('a similar alert of %d minutes ago: %s', (minutes, outcome) => {
+  emailedEvent()
+  wait(minutes)
+  expect(say('claude', hit(post('b'), 'new', 60, { like: 'a1' }))).toEqual([outcome])
+})
+
+test('a similar alert of hours ago, whose event is still open, counts too', () => {
+  emailedEvent()
+  wait(120)
+  expect(open()).toMatchObject([{ id: 1 }])
+  expect(say('claude', hit(post('b'), 'new', 70, { like: 'a1' }))).toEqual(['similar'])
+})
+
+test('two channels do not make up for a similar alert', () => {
+  emailedEvent()
+  wait(DAY)
+  say('claude', hit(post('b'), 'new', 70, { like: 'a1' }))
+  expect(say('claude', hit(post('c'), 'same', 70, { event: 'e2', like: 'a1' }))).toEqual(['similar'])
+  expect(say('gemini', hit(post('d'), 'same', 50, { event: 'e2' }))).toEqual(['waits_for_channel'])
+  expect(emails).toHaveLength(1)
+})
+
+test('an event held back as similar sends once a report says it is more than that', () => {
+  emailedEvent()
+  wait(DAY)
+  say('claude', hit(post('b'), 'new', 70, { like: 'a1' }))
+  expect(open()).toMatchObject([{ id: 2, waiting: true, firstEmailAt: null }])
+  wait(5)
+  expect(say('claude', hit(post('c'), 'bigger', 70, { event: 'e2' }))).toEqual(['email'])
+  expect(emails[1]).toMatchObject({ eventId: 2, kind: 'first' })
+})
+
+test('what an engine calls the same as a similar event is similar too, in one answer and in the next', () => {
+  emailedEvent()
+  wait(DAY)
+  expect(say('claude', hit(post('b'), 'new', 50, { like: 'a1' }), hit(post('c'), 'same', 50, { event: 'p0' }))).toEqual(['similar', 'similar'])
+  wait(5)
+  expect(say('claude', hit(post('d'), 'same', 79, { event: 'e2' }))).toEqual(['similar'])
+  expect(say('claude', hit(post('e'), 'same', 80, { event: 'e2' }))).toEqual(['email'])
+})
+
+test('one engine that sees no likeness still sends alone', () => {
+  emailedEvent()
+  wait(DAY)
+  const p = post('b')
+  say('claude', hit(p, 'new', 70, { like: 'a1' }))
+  expect(say('gemini', hit(p, 'new', 80))).toEqual(['email'])
+})
+
+test('likeness to an alert in another area lowers nothing', () => {
+  emailedEvent('west_bank')
+  wait(DAY)
+  expect(say('claude', hit(post('b'), 'new', 60, { like: 'a1' }))).toEqual(['email'])
+})
+
+test('likeness to an alert that was ruled out lowers nothing', () => {
+  clearedEvent()
+  wait(DAY)
+  expect(say('claude', hit(post('b'), 'new', 60, { like: 'a1' }))).toEqual(['email'])
+})
+
+test('likeness to an alert that never went out, or to nothing real, lowers nothing', () => {
+  emailedEvent()
+  s.updateEmail(1, { state: 'failed' })
+  wait(DAY)
+  expect(say('claude', hit(post('b'), 'new', 60, { like: 'a1' }))).toEqual(['email'])
+  wait(DAY)
+  expect(say('claude', hit(post('b'), 'new', 60, { like: 'a9' }))).toEqual(['email'])
+})
+
+test('an update and an all-clear of the event itself are not lowered', () => {
+  emailedEvent()
+  wait(20)
+  expect(say('claude', hit(post('b'), 'bigger', 50, { event: 'e1', like: 'a1', official: true }))).toEqual(['email'])
+  emailedEvent('east')
+  unavailable.add('gemini')
+  expect(say('claude', officialClear(post('b'), { event: 'e2', area: 'east', sure: 50, like: 'a1' }))).toEqual(['email'])
+})
+
+test('soon after another alert, 80 is enough for a similar event too', () => {
+  emailedEvent()
+  wait(DAY)
+  emailedEvent('east')
+  wait(5)
+  expect(say('claude', hit(post('b'), 'new', 80, { like: 'a1' }))).toEqual(['email'])
 })
 
 // Alerts by words
@@ -1361,6 +1467,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
       const by: By = below(12) ? pick(['claude', 'gemini'] as const) : 'words'
       hits = [...about].filter(() => below(8)).map(p => hit(p, pick(['new', 'new', 'same', 'bigger', 'cleared'] as const), pick([20, 35, 50, 70, 90]), {
         event: pick([null, `e${1 + below(6)}`, `e${1 + below(6)}`, `p${below(4)}`]),
+        like: below(8) ? null : `a${1 + below(6)}`,
         area: pick(['north', 'north', 'west_bank', 'gaza_border', 'east', 'center', 'unknown'] as const),
         when: pick(['now', 'now', 'now', 'earlier', 'unclear'] as const satisfies readonly When[]), official: !below(3),
       }))
@@ -1386,7 +1493,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
   expect(lost).toEqual([])
   expect(repeated).toEqual([])
   // The runs reached every way an answer can end.
-  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'too_close', 'too_old',
+  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'similar', 'too_close', 'too_old',
     'waits_for_channel', 'waits_for_engine', 'waits_for_official'])
 }, 120_000)
 
@@ -1410,6 +1517,8 @@ function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>
   const close = (id: number | null) => id !== null && told.has(id)
     && s.openEvents(at).some(e => e.id === id && e.secondKind !== 'cleared')
     && before.some(x => x.row.eventId === id && !samePost(x.row, row) && Math.abs(x.at - at) < HOUR)
+  // Like an alert of the last week, and not sure enough with 35 taken off.
+  if (outcome === 'similar') return by === 'words' || row.sure - 35 >= BARS[by] || !told.size
   // So soon after an alert, only a report that plainly fits must send another.
   if (outcome === 'too_close') return by === 'words' || row.sure >= 80 || ![...told.keys()].some(close)
   const event = before.filter(x => x.row.eventId === row.eventId)

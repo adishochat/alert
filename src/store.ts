@@ -20,7 +20,7 @@ export interface EventRow {
 }
 export type Kind = 'new' | 'same' | 'bigger' | 'cleared'
 export type When = 'now' | 'earlier' | 'unclear'
-export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped' | 'too_close'
+export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped' | 'too_close' | 'similar'
   | 'waits_for_channel' | 'waits_for_official' | 'waits_for_engine'
 export interface AnswerRow {
   by: By; source: string; postId: string; kind: Kind | null    // null = the engine didn't list the post
@@ -40,6 +40,9 @@ export interface EmailRow {
 
 // An alert as the page shows it. `source` is the id in the sources file, and `at` the time of the post.
 export interface Alert { subject: string; source: string; at: number }
+
+// An event people were told about, as the engines see it. `at` is when its first email was queued.
+export interface RecentAlert { eventId: number; title: string; area: Area; at: number }
 
 // Someone who asked to join and got a link.
 export interface PendingRow { tokenHash: string; email: string | null; createdAt: number; confirmedAt: number | null }
@@ -185,6 +188,16 @@ export class Store {
     return this.all(
       `SELECT * FROM events WHERE closed = 0 AND lastRelatedAt > CASE WHEN waiting THEN ? ELSE ? END
        ORDER BY lastRelatedAt, id`, now - 10 * MINUTE, now - 12 * HOUR).map(toEvent)
+  }
+
+  // The events people were told about after `since`, oldest first. Not those that were ruled out, or whose email never went out.
+  recentAlerts(since: number): RecentAlert[] {
+    return this.all(
+      `SELECT id AS eventId, title, area, firstEmailAt AS at FROM events e
+       WHERE firstEmailAt > ? AND ifnull(secondKind, '') <> 'cleared' AND EXISTS
+         (SELECT 1 FROM emails WHERE eventId = e.id AND kind = 'first' AND state <> 'failed')
+       ORDER BY firstEmailAt, id`, since)
+      .map(row => ({ ...row }) as RecentAlert)
   }
 
   insertEvent(e: Omit<EventRow, 'id'>): number {

@@ -9,6 +9,11 @@ export const REPEATS_MS = 15 * MINUTE
 // The owner wants a very good reason for a second alert this soon after another. The engines are told to give 80 or more
 // to what plainly fits the rule.
 const CLOSE_MS = HOUR, GOOD_REASON_SURE = 80
+// The owner wants an event that is like an alert of the last week to count as less extreme. The engine says which alert it's
+// like, and this is taken off its score. Enough to hold back a second shooting at forces in southern Syria, which Claude gives
+// up to 75.
+export const LIKE_MS = 7 * 24 * HOUR
+const LIKE_LOWERS = 35
 // An event of unknown area, such as an alert by words, could be anywhere, so it takes in other reports only briefly.
 const UNKNOWN_AREA_MS = 10 * MINUTE
 const TOO_OLD_MS = 30 * MINUTE, OTHER_ENGINE_MS = 20_000
@@ -17,6 +22,7 @@ const HOURLY_CAP = 5, DAILY_CAP = 10
 export interface Hit {
   post: Post; kind: Kind
   event: string | null                                   // "e12" = an open event; "p3" = the event of post 3 in the same answer
+  like: string | null                                    // "a12" = it's like the alert about event 12
   area: Area; when: When; sure: number; title: string; official: boolean
 }
 export interface Answer { by: By; askedAt: number; posts: Post[]; hits: Hit[] }     // posts: all that were asked about, numbered from 0
@@ -214,9 +220,13 @@ function withoutPost(r: Reading, event: EventRow, post: Post): { area: Area; pos
 
 // 4. No email yet
 
-function beforeFirstEmail(r: Reading, hit: Hit, event: EventRow | null, strong: boolean): Decision {
-  const old = isOld(r, hit.post)
+function beforeFirstEmail(r: Reading, hit: Hit, event: EventRow | null, isSure: boolean): Decision {
+  const old = isOld(r, hit.post), similar = isLikeAnAlert(r, hit, event)
+  const strong = isSure && !(similar && hit.sure - LIKE_LOWERS < r.d.bar(r.by as EngineName))
   if (old && !strong) return { eventId: null, outcome: 'too_old' }
+  // Not a weak report either: a second channel with the same news doesn't make it more extreme. The event stays open for a
+  // report that says more.
+  if (similar && !strong) return { eventId: relate(r, event, hit, event ? {} : { waiting: true }), outcome: 'similar' }
   const partner = strong || !event ? null : otherChannelsReport(r, event, hit)
   if (!strong && !partner)
     return { eventId: relate(r, event, hit, event ? {} : { waiting: true }), outcome: 'waits_for_channel' }
@@ -231,6 +241,16 @@ function beforeFirstEmail(r: Reading, hit: Hit, event: EventRow | null, strong: 
   // People were told about this area. An earlier weak report may have given the event a wrong one.
   if (outcome === 'email' && hit.area !== 'unknown') r.d.store.updateEvent(eventId, { area: hit.area })
   return { eventId, outcome }
+}
+
+function isLikeAnAlert(r: Reading, hit: Hit, event: EventRow | null): boolean {
+  if (r.by === 'words') return false
+  // Only within one area, so that a slip of the engine can't hold back an attack elsewhere.
+  if (hit.like !== null && r.d.store.recentAlerts(hit.post.at - LIKE_MS)
+    .some(alert => `a${alert.eventId}` === hit.like && fits(alert.area, hit.area))) return true
+  // Claude often says it only about the first post of an event. `bigger` is how an engine says that there's more to it now.
+  return hit.kind === 'same' && event !== null
+    && r.d.store.reports(event.id).some(({ row }) => row.by === r.by && row.outcome === 'similar')
 }
 
 function otherChannelsReport(r: Reading, event: EventRow, hit: Hit): AnswerRow | undefined {

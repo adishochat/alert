@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, expect, test } from 'vitest'
 import { answerSchema, bar, buildInput, EngineError, readHits, readJudgeConfig } from '../src/judge.ts'
-import type { EventRow, Post } from '../src/store.ts'
+import type { EventRow, Post, RecentAlert } from '../src/store.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'judge-'))
 afterAll(() => rmSync(dir, { recursive: true }))
@@ -109,10 +109,12 @@ const event = (id: number, opened: string, last: string): EventRow => ({
 
 test('the input has its keys in order, Israel times and one space for each run of white space', () => {
   const asked = post('2', '17:27', 'ירי\n\n  בתקוע', 'lelotsenzura')
-  const input = buildInput(at('17:28'), [asked], [event(12, '17:23', '17:27')], [post('1', '17:23', 'דיווח\tראשוני'), asked])
+  const input = buildInput(at('17:28'), [asked], [event(12, '17:23', '17:27')], [post('1', '17:23', 'דיווח\tראשוני'), asked],
+    [{ eventId: 7, title: 'ירי בגולן', area: 'north', at: at('17:23') - 3 * 24 * 3600_000 }])
   expect(input).toBe(JSON.stringify({
     now: '30/11 17:28',
     open_events: [{ event: 'e12', title: 'אירוע 12', opened: '17:23', last: '17:27' }],
+    recent_alerts: [{ alert: 'a7', at: '27/11 17:23', area: 'north', title: 'ירי בגולן' }],
     background: [{ at: '17:23', source: 'israel1', text: 'דיווח ראשוני' }],
     posts: [{ id: 0, at: '17:27', source: 'lelotsenzura', text: 'ירי בתקוע' }],
   }))
@@ -120,29 +122,40 @@ test('the input has its keys in order, Israel times and one space for each run o
 
 test('the date and time are Israel time across midnight', () => {
   const now = Date.parse('2026-12-31T22:05:00Z')
-  expect(JSON.parse(buildInput(now, [], [], [])).now).toBe('01/01 00:05')
+  expect(JSON.parse(buildInput(now, [], [], [], [])).now).toBe('01/01 00:05')
 })
 
 test('the input cuts posts to 300 characters and background to 200, never inside a surrogate pair', () => {
   const input = JSON.parse(buildInput(at('17:28'),
     [post('1', '17:00', 'א'.repeat(400)), post('2', '17:00', 'a'.repeat(299) + '🔥')], [],
-    [post('3', '17:00', 'ב'.repeat(400)), post('4', '17:00', 'b'.repeat(198) + '🔥b')]))
+    [post('3', '17:00', 'ב'.repeat(400)), post('4', '17:00', 'b'.repeat(198) + '🔥b')], []))
   expect(input.posts.map((p: any) => p.text)).toEqual(['א'.repeat(300), 'a'.repeat(299)])
   expect(input.background.map((p: any) => p.text)).toEqual(['ב'.repeat(200), 'b'.repeat(198) + '🔥'])
 })
 
 test('the input has at most 10 open events, those with the latest related post', () => {
   const events = Array.from({ length: 12 }, (_, i) => event(i + 1, '16:00', `17:${String(30 - i).padStart(2, '0')}`))
-  const input = JSON.parse(buildInput(at('17:40'), [], events, []))
+  const input = JSON.parse(buildInput(at('17:40'), [], events, [], []))
   expect(input.open_events.map((e: any) => e.event)).toEqual(['e10', 'e9', 'e8', 'e7', 'e6', 'e5', 'e4', 'e3', 'e2', 'e1'])
 })
 
+test('the input has at most 20 recent alerts, the newest', () => {
+  const alerts = Array.from({ length: 22 }, (_, i): RecentAlert => ({ eventId: i + 1, title: 'x', area: 'north', at: at('10:00') + i }))
+  const input = JSON.parse(buildInput(at('17:40'), [], [], [], alerts))
+  expect(input.recent_alerts.map((a: any) => a.alert)).toEqual(Array.from({ length: 20 }, (_, i) => `a${i + 3}`))
+})
+
+test('the alert a report is like is kept only as "a" and a number', () => {
+  const like = (value: unknown) => readHits({ hits: [{ ...entry, like: value }] }, asked).hits[0]!.like
+  expect(['a12', 'e12', 'a', 'a1 x', 12, undefined].map(like)).toEqual(['a12', null, null, null, null, null])
+})
+
 test('the schema is the tested one', () => {
-  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","neighbor","whole_country","other","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","area","when","sure","title","official"]}}},"required":["hits"]}')
+  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"like":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","neighbor","whole_country","other","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","like","area","when","sure","title","official"]}}},"required":["hits"]}')
 })
 
 const asked = [post('a', '17:00', 'סוד ראשון'), post('b', '17:01', 'סוד שני')]
-const entry = { id: 0, kind: 'new', event: null, area: 'north', when: 'now', sure: 80, title: 'ירי בצפון', official: false }
+const entry = { id: 0, kind: 'new', event: null, like: null, area: 'north', when: 'now', sure: 80, title: 'ירי בצפון', official: false }
 
 test.each(['neighbor', 'whole_country', 'other'])('the area %s is kept', area => {
   expect(readHits({ hits: [{ ...entry, area }] }, asked).hits).toMatchObject([{ area }])
@@ -181,7 +194,7 @@ test('a broken entry leaves its id free', () => {
 test('a missing event, title or official becomes null, "" or false; a bad area becomes unknown and a bad time unclear', () => {
   const { hits } = readHits({ hits: [{ id: 0, kind: 'same', sure: 50 }] }, asked)
   expect(hits).toEqual([{
-    post: asked[0], kind: 'same', event: null, area: 'unknown', when: 'unclear', sure: 50, title: '', official: false,
+    post: asked[0], kind: 'same', event: null, like: null, area: 'unknown', when: 'unclear', sure: 50, title: '', official: false,
   }])
   const [bad] = readHits({ hits: [{ ...entry, event: 'e1; x', area: 'mars', when: 'soon', title: 7, official: 'true' }] }, asked).hits
   expect(bad).toMatchObject({ event: null, area: 'unknown', when: 'unclear', title: '', official: false })

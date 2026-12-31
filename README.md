@@ -23,7 +23,8 @@ Israel's own strikes and operations, single shooting, stabbing or ramming attack
 
 You get at most two emails about one event: the first report and then, if it happens, either an all-clear or an official
 word that it got much bigger. In the hour after an alert, a second one goes out only for a very good reason: a report that
-plainly fits the rule and is clearly about another attack. There are also caps of 5 alert emails an hour and 10 a day.
+plainly fits the rule and is clearly about another attack. For a week after an alert, another event like it, of the same kind,
+in the same area and no bigger, loses 35 points of its score, so most such events send nothing. There are also caps of 5 alert emails an hour and 10 a day.
 
 The full rule, and how it did on past events, is in [its design](docs/superpowers/specs/2026-12-24-engine-rule-design.md); the rest is in the
 [first design](docs/superpowers/specs/2026-12-22-alert-design.md).
