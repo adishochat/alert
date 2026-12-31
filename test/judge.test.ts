@@ -120,6 +120,12 @@ test('the input has its keys in order, Israel times and one space for each run o
   }))
 })
 
+test('an event that was ruled out says since when, but not while the all-clear still waits', () => {
+  const cleared = { ...event(1, '16:12', '16:18'), firstEmailAt: at('16:13'), clearedAt: at('16:18') }
+  const input = JSON.parse(buildInput(at('16:46'), [], [{ ...cleared, secondKind: 'cleared' }, cleared], [], []))
+  expect(input.open_events.map((e: any) => e.cleared)).toEqual(['16:18', undefined])
+})
+
 test('the date and time are Israel time across midnight', () => {
   const now = Date.parse('2026-12-31T22:05:00Z')
   expect(JSON.parse(buildInput(now, [], [], [], [])).now).toBe('01/01 00:05')

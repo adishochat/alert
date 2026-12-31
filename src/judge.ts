@@ -129,7 +129,11 @@ export function buildInput(now: number, posts: Post[], open: EventRow[], backgro
   return JSON.stringify({
     now: dayAndTime(now),
     open_events: open.toSorted((a, b) => a.lastRelatedAt - b.lastRelatedAt).slice(-EVENTS_SHOWN)
-      .map(e => ({ event: `e${e.id}`, title: e.title, opened: hhmm(e.openedAt), last: hhmm(e.lastRelatedAt) })),
+      .map(e => ({
+        event: `e${e.id}`, title: e.title, opened: hhmm(e.openedAt), last: hhmm(e.lastRelatedAt),
+        // Before the all-clear is sent, `clearedAt` only says since when it waits.
+        ...(e.secondKind === 'cleared' && e.clearedAt !== null ? { cleared: hhmm(e.clearedAt) } : {}),
+      })),
     recent_alerts: recent.slice(-ALERTS_SHOWN)
       .map(({ eventId, title, area, at }) => ({ alert: `a${eventId}`, at: dayAndTime(at), area, title })),
     background: background.filter(post => !asked.has(postKey(post))).map(post => shown(post, BACKGROUND_CUT)),

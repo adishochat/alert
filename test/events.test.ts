@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { HOUR, MINUTE } from '../src/clock.ts'
-import { applyAnswer, REPEATS_MS, settleClears, type EmailRequest, type Hit, type MemoryDeps } from '../src/events.ts'
+import { applyAnswer, NAMED_REPEATS_MS, REPEATS_MS, settleClears, type EmailRequest, type Hit, type MemoryDeps } from '../src/events.ts'
 import { Store, type AnswerRow, type Area, type By, type EngineName, type Kind, type Outcome, type Post, type When } from '../src/store.ts'
 
 const START = Date.UTC(2026, 10, 30, 15, 0)
@@ -312,19 +312,39 @@ test('an all-clear counts from the post that gave it', () => {
 // Finding the cleared event by its name, by its area, or because the other engine placed the post there.
 test.each([
   ['same', 'name'], ['same', 'area'], ['same', 'post'], ['bigger', 'name'], ['bigger', 'area'], ['bigger', 'post'],
-] as const)('"%s" about a cleared event, found by %s, is silent for 15 minutes and then new', (kind, how) => {
+] as const)('"%s" about a cleared event, found by %s, is silent for a while and then new', (kind, how) => {
+  // Only a "same" that names the event is believed for the longer time.
+  const silent = kind === 'same' && how === 'name' ? NAMED_REPEATS_MS : REPEATS_MS
   clearedEvent()
   const report = () => {
     const p = post('b')
     if (how === 'post') expect(say('gemini', clear(p, { event: 'e1' }))).toEqual(['already_sent'])
     return hit(p, kind, 90, { event: how === 'name' ? 'e1' : null, official: true })
   }
-  clock += REPEATS_MS - 1000
+  clock += silent - 1000
   expect(say('claude', report())).toEqual([kind === 'same' ? 'none' : 'already_sent'])
   expect(kinds()).toEqual(['first', 'cleared'])
   clock += 1000
   expect(say('claude', report())).toEqual(['email'])
   expect(emails[2]).toMatchObject({ eventId: 2, kind: 'first', by: ['claude'] })
+})
+
+// On 31 Dec 2026 a car broke through a checkpoint at the airport. 28 minutes after the all-clear another channel told it again.
+test.each<Area>(['center', 'other', 'unknown'])('a late report that names the cleared event sends nothing, in the area %s', area => {
+  const first = post('n12')
+  expect(say('gemini', hit(first, 'new', 90, { area: 'center' }))).toEqual(['email'])
+  wait(6)
+  const clearing = post('ynet')
+  say('claude', clear(clearing, { area: 'center', official: true }))
+  expect(say('gemini', clear(clearing, { area: 'center', official: true }))).toEqual(['email'])
+  wait(28)
+  const [late, again] = [post('israel1'), post('b')]
+  expect(say('gemini', hit(late, 'same', 90, { area, event: 'e1' }), hit(again, 'same', 90, { area, event: 'p0' }))).toEqual(['none', 'none'])
+  // Nor when the other engine says so too.
+  expect(say('claude', hit(late, 'same', 90, { area, event: 'e1' }))).toEqual(['none'])
+  expect(kinds()).toEqual(['first', 'cleared'])
+  // A sure "new" still sends.
+  expect(say('claude', hit(post('c'), 'new', 90, { area: 'center' }))).toEqual(['email'])
 })
 
 test.each<Kind>(['same', 'bigger'])('an unnamed "%s" after an all-clear never falls back to an older event', kind => {
@@ -1447,7 +1467,8 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
     const { logAnswer } = s
     s.logAnswer = answer => {
       const entry = { row: answer, at: known.find(p => p.source === answer.source && p.id === answer.postId)!.at }
-      if (isLost(entry, logged, told)) lost.push({ run, ...entry })
+      const names = hits.some(h => h.post.source === answer.source && h.post.id === answer.postId && h.event !== null)
+      if (isLost(entry, logged, told, names)) lost.push({ run, ...entry })
       logged.push(entry)
       logAnswer.call(s, answer)
     }
@@ -1508,8 +1529,8 @@ function areaOf(event: Logged[]): Area {
   return sender !== 'unknown' ? sender : event.find(x => x.row.area !== 'unknown')?.row.area ?? 'unknown'
 }
 
-// Whether a sure, fresh report was kept silent although nobody was told about its attack.
-function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>): boolean {
+// Whether a sure, fresh report was kept silent although nobody was told about its attack. `names`: the hit names an event.
+function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>, names: boolean): boolean {
   const { by, kind, area, outcome } = row
   const sure = by === 'words' || (row.when === 'now' && row.sure >= BARS[by])
   if (!sure || kind === null || kind === 'cleared' || clock - at >= 30 * MINUTE || outcome === 'capped') return false
@@ -1527,6 +1548,9 @@ function isLost({ row, at }: Logged, before: Logged[], told: Map<number, number>
   const toldAt = told.get(row.eventId ?? -1)
   if (toldAt === undefined) return true
   const others = event.filter(x => !samePost(x.row, row))
+  // So is a "same" that names an event soon after its all-clear.
+  const cleared = s.openEvents(at).find(e => e.id === row.eventId && e.secondKind === 'cleared')
+  if (kind === 'same' && names && cleared && at - cleared.clearedAt! < HOUR) return false
   // An engine that names the event soon after its alert is believed, whatever the area.
   if (!sameArea(areaOf(others), area)) return kind === 'new' || !close(row.eventId)
   // "Same" and "bigger" mean the event itself, however long ago its last report was.
