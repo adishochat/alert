@@ -17,6 +17,7 @@ const WHY: Record<Exclude<Outcome, 'email' | 'none'>, string> = {
   below_bar: 'below the bar', earlier: 'about something earlier', too_old: 'too old to send',
   already_sent: 'the event already had both emails', capped: 'the email cap',
   similar: 'too much like an alert of the last week, and not sure enough for that',
+  planned: 'part of a planned operation, or an answer to one',
   too_close: 'not sure enough so soon after another alert', waits_for_channel: 'waiting for a second channel',
   waits_for_official: 'waiting for an official word', waits_for_engine: 'waiting for the other engine',
 }

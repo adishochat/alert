@@ -1060,8 +1060,9 @@ describe('cases', () => {
     expect(toPrint.map(one => one.name)).toEqual(['syria-all-clear', 'givat-ronen'])
     expect(cases.filter(one => one.first).map(one => one.name)).toEqual(
       ['oct7-barrage', 'oct7', 'jordan', 'golan', 'syria', 'assad', 'iran-missiles',
-        'two-communities-5', 'two-communities-40', 'chemical', 'assassination', 'army-moves', 'three-cities'])
-    expect(cases.filter(one => !one.first && !one.added)).toHaveLength(24)
+        'two-communities-5', 'two-communities-40', 'chemical', 'assassination', 'army-moves', 'three-cities',
+        'eilat-in-war', 'lebanon-raid-in-war'])
+    expect(cases.filter(one => !one.first && !one.added)).toHaveLength(25)
     expect(cases.filter(one => !one.first && one.added).map(one => one.name)).toEqual(
       ['one-community-repeated', 'community-and-road', 'big-news', 'unprecedented-warning'])
     expect([full.from, full.to].map(at => new Date(at).toISOString())).toEqual(['2026-10-31T22:00:00.000Z', '2026-12-22T22:00:00.000Z'])
@@ -1099,6 +1100,8 @@ describe('cases', () => {
       ['assassination', '2026-11-19T18:20', '2026-11-19T18:20', 'N12chat/added-1'],
       ['army-moves', '2026-11-21T10:20', '2026-11-21T10:20', 'abualiexpress/added-1'],
       ['three-cities', '2026-11-23T16:20', '2026-11-23T16:20', 'moriahdoron/added-1'],
+      ['eilat-in-war', '2027-01-02T00:38', '2027-01-02T00:38', 'israel1/added-1'],
+      ['lebanon-raid-in-war', '2027-01-01T23:40', '2027-01-01T23:40', 'lelotsenzura/added-1'],
     ])
   })
 })
@@ -1107,7 +1110,7 @@ describe('made-up posts', () => {
   test('every one is in its window, in a channel that is read, and passes the word check', () => {
     const channels = readSources(fileURLToPath(new URL('../config/sources.json', import.meta.url))).map(({ id }) => id)
     const added = readCases(CASES).cases.flatMap(({ added = [], window }) => added.map(post => ({ post, window })))
-    expect(added).toHaveLength(19)
+    expect(added).toHaveLength(21)
     for (const { post, window } of added) {
       expect(post.at >= window.from && post.at < window.to).toBe(true)
       expect(channels).toContain(post.source)

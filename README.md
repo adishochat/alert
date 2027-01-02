@@ -19,12 +19,13 @@ The rule it follows: **a sudden event that changes the situation, and that Israe
 3. the start of a wide attack on Israel,
 4. anything else extreme or massive, also of a kind that never happened before.
 
-Israel's own strikes and operations, single shooting, stabbing or ramming attacks, the usual rockets, warnings, arrests, drills and old news don't count.
+Israel's own strikes and operations, and the fire that answers them, single shooting, stabbing or ramming attacks, the usual rockets, warnings, arrests, drills and old news don't count.
 
 You get at most two emails about one event: the first report and then, if it happens, either an all-clear or an official
 word that it got much bigger. In the hour after an alert, a second one goes out only for a very good reason: a report that
 plainly fits the rule and is clearly about another attack. For a week after an alert, another event like it, of the same kind,
 in the same area and no bigger, loses 35 points of its score, so most such events send nothing. There are also caps of 5 alert emails an hour and 10 a day.
+Attackers who come in on the ground send also in the middle of an operation that Israel started, and when the 10 are used up.
 
 The full rule, and how it did on past events, is in [its design](docs/superpowers/specs/2026-12-24-engine-rule-design.md); the rest is in the
 [first design](docs/superpowers/specs/2026-12-22-alert-design.md).

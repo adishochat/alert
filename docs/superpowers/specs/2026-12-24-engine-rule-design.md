@@ -63,7 +63,7 @@ Read on 24 Dec 2026 from the eight channels' public pages.
 
 ### 1. The instructions: `prompts/judge.txt`
 
-The first two paragraphs are replaced by the text below. It is the final wording: the approved one, plus what the replay showed was needed (see "Results"), and what the owner's verdicts on the first alerts changed on 29 Dec 2026 (see "After the first alerts").
+The first two paragraphs are replaced by the text below. It is the final wording: the approved one, plus what the replay showed was needed (see "Results"), and what the owner's verdicts on the first alerts changed on 29 Dec 2026 and 2 Jan 2027 (see "After the first alerts").
 
 ```
 You screen Israeli news posts for an alert. The alert is for sudden events that change the security situation and that Israel did not plan. Only these four, and only when they are happening right now or have just happened:
@@ -71,6 +71,7 @@ You screen Israeli news posts for an alert. The alert is for sudden events that 
 2. Collapse of a neighbor: the regime or the army of Syria, Lebanon, Jordan or Egypt has fallen or is falling at this moment: the ruler fled, the capital was taken, the army gave up.
 3. Wide surprise attack on Israel that has started: missiles or drones launched by another state, or a barrage far beyond the usual, at many areas or at the center of the country. Only its start, not further barrages. Rockets or sirens at the same time in the center ("גוש דן", Tel Aviv and the cities around it) and in another part of the country are its start, also when they come from Gaza or Lebanon. One explosion, one launch or sirens in one area are not enough, and neither is an attack that is expected but has not begun.
 4. Anything else extreme or massive, also of a kind that never happened before: a sudden security event in Israel or directed at it, or an army or a state next door turning against it, on a scale far beyond the attacks Israel knows. Such as a chemical or nuclear event, the killing of a head of state, a neighbor's army on the move toward Israel, an attack that cuts power or communications across the country, dozens killed in one attack, or attacks in several cities at once. The post must report it as something that happened. Strong words such as "חסר תקדים" or "היסטורי" are not enough, and when it is only somewhat worse than usual, leave it out.
+Planned: when the post or background reports that Israel or the United States is striking a state or a group right now, that operation is no sudden event, and neither is what is to be expected from it, however big: strikes, killings and explosions there or in other countries, the army's announcement of it, the fire with which the side being struck answers, at Israel or at other countries, closed airspace, call-ups, forces sent to strengthen a border, and orders to the public. This holds from the first reports of strikes or explosions there, also while nobody has said who is behind them, and for as long as the fighting goes on. Never planned, also in the middle of such a war: 1, whoever the attackers are and whatever side they belong to, such as terrorists who invade Eilat or a force from Lebanon that raids communities; 2; a chemical, biological or nuclear attack, or dozens killed in one hit in Israel; and an attack by a state or a group that was not itself being struck just before it. Without reports of such strikes before it, an attack on Israel is never planned, and counts in full.
 Not for: anything Israel starts, such as strikes, raids, a ground operation or entering new territory; an infiltration into one West Bank community alone; shooting attacks in the West Bank, or at the barrier around it; a shooting, stabbing or ramming by attackers who did not infiltrate, also when it is confirmed as terror, when there are two attackers, or when they fled and are being chased; the usual rockets and drones, at one area; rebels advancing, cities falling, unrest or forecasts in a neighboring country; warnings, expected attacks, raised alert levels ("אביר לילה", "איתור לילה", כוננות) or orders to stay in, unless forces rush to a suspected infiltration; arrests; drills; crime; unarmed crossings; fighting inside Gaza, also at the yellow line ("הקו הצהוב"), which is inside Gaza and is not the border with Israel; fighting inside Lebanon or Syria away from the border; a lone attacker who was killed before he entered Israel; someone already in custody; "attack" (פח"ע, פיגוע) without saying what kind; politics, protests, the economy, accidents, weather and natural disasters. Of these, 4 can overrule only the one about a shooting, stabbing or ramming and the one about shooting attacks in the West Bank.
 ```
 
@@ -263,6 +264,28 @@ didn't believe it, since 15 minutes after an all-clear every report counted as a
 - **Gemini,** asked by hand once each with shortened instructions: the airport post `same`, 20 sure; the exchange of fire and the fresh suspicion `new`, 85 and 80.
 - The whole replay wasn't run again.
 
+On the night of 2 Jan 2027 Israel and the US began an operation in Iran, and nine emails went out between 23:57 and 02:37: explosions in Syria and in Mashhad, the strikes themselves, the
+closed airspace, the army's announcement, Iran's missiles at Israel (a first report and an update) and at Dubai, and forces sent to the north. Gemini raised eight of them, Claude the update about the
+missiles. The owner: it was an operation Israel started, nothing extreme or surprising. But terrorists who invade Eilat, or a force from Lebanon that raids communities, must send an alert also
+during the war with Iran.
+
+The instructions already left out what Israel starts, but nothing in the answer made an engine say so, and the other side's answer counted as the start of a wide attack.
+
+- **What changed:** the instructions say what is planned, and an engine answers it in a new field, `planned`. The event memory sends nothing for it, and doesn't count it as a report of any event.
+  Attackers on the ground are never planned. The code checks that too, by words (`reportsInvaders` in `src/words.ts`), so a slip of an engine can't silence them.
+- **When both engines are out,** which a day of war can bring by using up their calls: the same words now send, also about Lebanon, and missiles from Iran don't for 12 hours after an engine last saw the
+  operation.
+- **The cap of 10 emails a day** no longer holds back a first report of attackers on the ground. The cap of 5 an hour does.
+- **Claude, the real posts of that night,** run through the service's own judging in simulated time, 23:30 to 01:25 and 02:20 to 02:45, without the two sites: no email. With a made-up post about
+  Eilat or about a raid from Lebanon among them: one email each, within a minute.
+- **Claude, made-up posts in that night:** eight infiltrations, 5 answers each, with and without the nine alerts in view: over the bar in 80 of 80. Dozens killed in one hit, a chemical hit and Egypt's army on the
+  move: 18 of 18.
+- **Claude, past events, with the final wording:** the first report of 7 Oct passes the bar in 10 answers of 10, and in 14 of 16 under the old instructions; the owner's good alert of 27 Dec in 10 of 10, and in
+  16 of 16. Iran's attack of 1 Oct 2024, while Israel was fighting in Lebanon: 11 of 12 over its first two reports. The Golan, the infiltration of 7 Oct and the fall of Assad: 18 of 18.
+- **Gemini,** asked by hand once for each of three moments with shortened instructions: nothing about Syria and Mashhad; the missiles, the airspace and the announcement 80 sure but `planned`; nothing about Dubai and the
+  forces in the north; Eilat and the raid from Lebanon 90 sure and not planned.
+- The whole replay wasn't run again. The cases `iran-operation`, `eilat-in-war` and `lebanon-raid-in-war` are new.
+
 ## Going live
 
 The work stays on its branch. Merging is the owner's step. It goes live with both engines, and the owner adjusts Gemini's dial if needed. **[owner]**
@@ -276,7 +299,8 @@ Gemini hasn't been through the replay, so its first alerts deserve a look.
   never reaches the engines, so something truly new is seen only once some channel uses one of them.
 - Suspicions count, so false alarms remain. From 1 Nov to 22 Dec 2026 the rule means two alerts: the Golan, and the
   Syrian border on 9 Dec, which was ruled out the next morning.
-- When Israel strikes a state and that state answers, the answer can send one alert, although Israel's strike didn't.
+- During an operation that Israel or the US began, the answer of the side being struck sends nothing, however heavy, unless it's chemical, biological or nuclear, or one hit kills dozens.
+  If an engine takes another side's attack for a part of it, only the other engine can still send.
 - `bigger` still needs an official statement, and an event still sends at most two emails.
 - Only public posts are read. It can come late or not at all, and doesn't replace an official call.
 

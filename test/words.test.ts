@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { hasAlarmPhrase, phraseAlert, worthJudging } from '../src/words.ts'
+import { hasAlarmPhrase, onlyMissiles, phraseAlert, reportsInvaders, worthJudging } from '../src/words.ts'
 
 // The first usable post of each of the spec's eight events, without the channels' endings.
 const mustSendPosts = [
@@ -83,4 +83,41 @@ test('ordinary news is not worth judging', () => {
   expect(worthJudging('מזג האוויר מחר: גשום בצפון')).toBe(false)
   expect(worthJudging('Israel central bank holds interest rates')).toBe(false)
   expect(phraseAlert('מזג האוויר מחר: גשום בצפון')).toBe(false)
+})
+
+test('only missiles: not when the post also reports attackers', () => {
+  expect(onlyMissiles('לפני זמן קצר שוגרו טילים מאיראן לשטח מדינת ישראל')).toBe(true)
+  expect(onlyMissiles('שוגרו טילים מאיראן, ובמקביל חדירת מחבלים בצפון')).toBe(false)
+  expect(onlyMissiles('חדירת מחבלים בצפון')).toBe(false)
+})
+
+test.each([
+  'דיווח ראשוני: מחבלים פלשו לאילת, חילופי אש ברחובות העיר',
+  'חשש לחדירת מחבלים מהים לאילת',
+  'ראשוני: כוחות חיזבאללה פושטים על יישובים בגליל',
+  'עשרות מחבלי כוח רדואן חצו את הגבול מלבנון',
+  'חוליית חמושים חצתה את הגבול מירדן',
+  'פשיטת מחבלים על יישוב בצפון',
+])('attackers on the ground: %s', text => {
+  expect(reportsInvaders(text)).toBe(true)
+  expect(worthJudging(text)).toBe(true)
+})
+
+test.each([
+  'צה"ל תקף בדרום לבנון והשמיד מבנה ששימש מחבלי חיזבאללה', 'כוחות צה"ל פשטו על כפר בדרום לבנון ועצרו מחבלים',
+  'חדירת כלי טיס עוין בגליל', 'שוגרו טילים מאיראן', 'מטוסי קרב חצו את הגבול לעיראק',
+])('no attackers on the ground: %s', text => {
+  expect(reportsInvaders(text)).toBe(false)
+})
+
+test('with both engines out, attackers who come in on the ground send, also from Lebanon', () => {
+  expect(phraseAlert('דיווח ראשוני: מחבלים פלשו לאילת')).toBe(true)
+  expect(phraseAlert('עשרות מחבלי כוח רדואן חצו את הגבול מלבנון')).toBe(true)
+  expect(phraseAlert('נשלל: מחבלים לא חצו את הגבול מלבנון')).toBe(false)
+  expect(phraseAlert('תרגיל: מחבלים פלשו לאילת')).toBe(false)
+  expect(phraseAlert('ירי לעבר חיילים בדרום לבנון')).toBe(false)
+})
+
+test.each(['כוח מלבנון פושט על שלומי', 'פשיטה על מטולה', 'פשטו על קיבוץ בצפון'])('a raid is worth judging, whoever it says is raiding: %s', text => {
+  expect(worthJudging(text)).toBe(true)
 })

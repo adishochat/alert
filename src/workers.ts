@@ -4,13 +4,15 @@ import { HOUR, israelDay, MINUTE, type Clock } from './clock.ts'
 import { applyAnswer, LIKE_MS, settleClears, type MemoryDeps } from './events.ts'
 import { bar, buildInput, EngineError, oneLine, readHits, type CallResult, type Engine, type JudgeConfig } from './judge.ts'
 import type { CallRow, EngineErrorReason, EngineName, EventRow, Post, RecentAlert, Store } from './store.ts'
-import { hasAlarmPhrase, phraseAlert } from './words.ts'
+import { hasAlarmPhrase, onlyMissiles, phraseAlert } from './words.ts'
 
 const BATCH_POSTS = 20
 // In longer batches the engines took a first report for old news, because later posts sat beside it.
 const BATCH_SPAN_MS = 10 * MINUTE
 const BUSY_PAUSE_MS = 5_000
 const WORDS_AFTER_MS = 45_000, WORDS_TOO_OLD_MS = 30 * MINUTE, WORDS_QUIET_MS = HOUR, WORDS_TITLE = 40
+// For this long after an engine last saw an operation under way, missiles from Iran are the answer to it.
+const OPERATION_MS = 12 * HOUR
 const TROUBLE_PAUSE_MS = 5_000, TROUBLE_LOGGED_MS = 10 * MINUTE
 // For an engine that should have ended its call by itself. Claude needs one second of it to end its program.
 const GRACE_MS = 2_000
@@ -397,7 +399,9 @@ export class Workers {
 
   // By the post's time and not by the time now: at the end of the quiet hour, the last posts in it would send after all.
   private wordsAreQuiet(post: Post): boolean {
-    return this.deps.store.openEvents(this.now())
+    const { store } = this.deps
+    if (onlyMissiles(post.text) && store.hasPlanned(post.at - OPERATION_MS)) return true
+    return store.openEvents(this.now())
       .some(event => event.firstEmailAt !== null && post.at - event.lastRelatedAt < WORDS_QUIET_MS)
   }
 
@@ -406,7 +410,7 @@ export class Workers {
       by: 'words', askedAt: this.now(), posts: [post],
       hits: [{
         post, kind: 'new', event: null, area: 'unknown', when: 'now', sure: 100, title: oneLine(post.text, WORDS_TITLE),
-        official: false, like: null,
+        official: false, like: null, planned: false,
       }],
     })
   }
