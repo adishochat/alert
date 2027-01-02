@@ -49,7 +49,7 @@ function post(source: string, age = 0, text = `דיווח ${posts}`): Post {
 }
 
 const hit = (p: Post, kind: Kind, sure: number, change: Partial<Hit> = {}): Hit =>
-  ({ post: p, kind, sure, event: null, like: null, area: 'north', when: 'now', title: `כותרת ${p.id}`, official: false, ...change })
+  ({ post: p, kind, sure, event: null, like: null, planned: false, area: 'north', when: 'now', title: `כותרת ${p.id}`, official: false, ...change })
 
 // One answer about the posts of these hits, and what was logged for each.
 function say(by: By, ...hits: Hit[]): Outcome[] {
@@ -106,6 +106,58 @@ test('15 under the bar is weak, not too weak', () => {
   const p = post('a')
   expect(say('claude', hit(p, 'new', 30))).toEqual(['waits_for_channel'])
   expect(say('gemini', hit(p, 'new', 45))).toEqual(['waits_for_channel'])
+})
+
+// On 2 Jan 2027 nine emails went out about an operation that Israel had started in Iran, and about Iran's answer to it.
+test.each(['claude', 'gemini'] as const)('what comes of a planned operation sends nothing, however sure %s is', by => {
+  const p = post('a')
+  expect(say(by, hit(p, 'new', 100, { area: 'whole_country', planned: true }))).toEqual(['planned'])
+  expect(say(by, hit(post('b'), 'new', 100, { area: 'whole_country', planned: true, official: true }))).toEqual(['planned'])
+  expect(emails).toEqual([])
+  expect(open()).toEqual([])
+  expect(row(by, p).eventId).toBeNull()
+})
+
+test('a planned report is no second channel for a weak one', () => {
+  say('claude', hit(post('a'), 'new', 40))
+  expect(say('claude', hit(post('b'), 'same', 44, { event: 'e1', planned: true }))).toEqual(['planned'])
+  expect(emails).toEqual([])
+})
+
+test('a planned report sends no update about an alerted event', () => {
+  emailedEvent()
+  expect(say('claude', hit(post('b'), 'bigger', 90, { event: 'e1', official: true, planned: true }))).toEqual(['planned'])
+  expect(kinds()).toEqual(['first'])
+})
+
+test('an infiltration during a planned operation sends', () => {
+  say('claude', hit(post('a'), 'new', 100, { area: 'whole_country', planned: true }))
+  wait(1)
+  expect(say('claude', hit(post('b'), 'new', 45))).toEqual(['email'])
+})
+
+test.each(['מחבלים פלשו לאילת', 'כוחות חיזבאללה פושטים על יישובים בגליל'])('an engine cannot call attackers on the ground planned: %s', text => {
+  expect(say('gemini', hit(post('a', 0, text), 'new', 85, { planned: true }))).toEqual(['email'])
+})
+
+// After the nine emails of 2 Jan 2027, one more would have been the last of the day, whatever happened.
+test('the cap of a day does not hold back attackers on the ground, but the cap of an hour does', () => {
+  const areas = ['north', 'east', 'center', 'gaza_border', 'west_bank'] as const
+  const sendFive = () => areas.map(area => say('claude', hit(post('a'), 'new', 90, { area }))[0])
+  const invasion = () => say('claude', hit(post('b', 0, 'מחבלים פלשו לאילת'), 'new', 90, { area: 'other' }))
+  expect(sendFive()).toEqual(Array(5).fill('email'))
+  expect(invasion()).toEqual(['capped'])
+  wait(13 * 60)
+  expect(sendFive()).toEqual(Array(5).fill('email'))
+  wait(61)
+  expect(say('claude', hit(post('c'), 'new', 90, { area: 'neighbor' }))).toEqual(['capped'])
+  expect(invasion()).toEqual(['email'])
+})
+
+test('a weak planned report is only below the bar, and an all-clear is never planned', () => {
+  expect(say('claude', hit(post('a'), 'new', 29, { planned: true }))).toEqual(['below_bar'])
+  emailedEvent()
+  expect(say('claude', officialClear(post('b'), { event: 'e1', planned: true }))).toEqual(['waits_for_engine'])
 })
 
 test('a second channel turns two weak reports into an alert', () => {
@@ -1468,7 +1520,8 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
     s.logAnswer = answer => {
       const entry = { row: answer, at: known.find(p => p.source === answer.source && p.id === answer.postId)!.at }
       const names = hits.some(h => h.post.source === answer.source && h.post.id === answer.postId && h.event !== null)
-      if (isLost(entry, logged, told, names)) lost.push({ run, ...entry })
+      const planned = hits.some(h => h.post.source === answer.source && h.post.id === answer.postId && h.planned)
+      if (answer.outcome === 'planned' ? !planned : isLost(entry, logged, told, names)) lost.push({ run, ...entry })
       logged.push(entry)
       logAnswer.call(s, answer)
     }
@@ -1488,7 +1541,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
       const by: By = below(12) ? pick(['claude', 'gemini'] as const) : 'words'
       hits = [...about].filter(() => below(8)).map(p => hit(p, pick(['new', 'new', 'same', 'bigger', 'cleared'] as const), pick([20, 35, 50, 70, 90]), {
         event: pick([null, `e${1 + below(6)}`, `e${1 + below(6)}`, `p${below(4)}`]),
-        like: below(8) ? null : `a${1 + below(6)}`,
+        like: below(8) ? null : `a${1 + below(6)}`, planned: !below(12),
         area: pick(['north', 'north', 'west_bank', 'gaza_border', 'east', 'center', 'unknown'] as const),
         when: pick(['now', 'now', 'now', 'earlier', 'unclear'] as const satisfies readonly When[]), official: !below(3),
       }))
@@ -1514,7 +1567,7 @@ test('2,000 random runs keep the limits and lose no strong report', () => {
   expect(lost).toEqual([])
   expect(repeated).toEqual([])
   // The runs reached every way an answer can end.
-  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'similar', 'too_close', 'too_old',
+  expect([...seen].sort()).toEqual(['already_sent', 'below_bar', 'capped', 'earlier', 'email', 'none', 'planned', 'similar', 'too_close', 'too_old',
     'waits_for_channel', 'waits_for_engine', 'waits_for_official'])
 }, 120_000)
 

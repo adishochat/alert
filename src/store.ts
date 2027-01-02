@@ -20,7 +20,7 @@ export interface EventRow {
 }
 export type Kind = 'new' | 'same' | 'bigger' | 'cleared'
 export type When = 'now' | 'earlier' | 'unclear'
-export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped' | 'too_close' | 'similar'
+export type Outcome = 'email' | 'none' | 'below_bar' | 'earlier' | 'too_old' | 'already_sent' | 'capped' | 'too_close' | 'similar' | 'planned'
   | 'waits_for_channel' | 'waits_for_official' | 'waits_for_engine'
 export interface AnswerRow {
   by: By; source: string; postId: string; kind: Kind | null    // null = the engine didn't list the post
@@ -234,6 +234,11 @@ export class Store {
       'SELECT * FROM answers WHERE "by" = ? AND source = ? AND postId = ? ORDER BY answeredAt DESC, rowid DESC LIMIT 1',
       by, post.source, post.id)
     return row ? toAnswer(row) : null
+  }
+
+  // Whether an engine said after `since` that a post was about an operation under way, or came of one.
+  hasPlanned(since: number): boolean {
+    return !!this.get(`SELECT 1 FROM answers WHERE outcome = 'planned' AND answeredAt > ? LIMIT 1`, since)
   }
 
   eventOf(post: Post): number | null {

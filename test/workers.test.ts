@@ -9,6 +9,7 @@ const SECOND = 1000
 const NOW = Date.parse('2026-12-22T12:00:00Z')               // 14:00 in Israel
 const LATE = Date.parse('2026-12-22T21:20:00Z')              // 23:20 in Israel, 40 minutes before midnight
 const PHRASE = 'חשש לחדירת מחבלים'
+const MISSILES = 'לפני זמן קצר שוגרו טילים מאיראן לעבר ישראל'
 const NAMES = ['claude', 'gemini'] as const
 
 const CONFIG: JudgeConfig = {
@@ -1066,6 +1067,33 @@ describe('words, when no engine can answer', () => {
     openEvent({ waiting: true, firstEmailAt: null })
     openEvent({ firstEmailAt: null })
     await read(PHRASE)
+    expect(wordsEmails()).toHaveLength(1)
+  })
+
+  // What an engine says about one post while an operation is going on.
+  async function startInOperation(): Promise<void> {
+    claude.reply = call => call.answer(hit(0, { area: 'whole_country', planned: true }))
+    gemini.reply = failing('login')
+    start()
+    await read('איראן משגרת טילים לעבר ישראל')
+    claude.reply = failing('login')
+  }
+
+  test('missiles from Iran do not send by words during an operation that an engine called planned', async () => {
+    await startInOperation()
+    await after(11 * HOUR)
+    const [post] = await read(MISSILES)
+    await after(MINUTE)
+    expect(emails).toEqual([])
+    expect(logged).toContainEqual(['words held back', { source: post!.source, post: post!.id }])
+    await after(HOUR)
+    await read(MISSILES)
+    expect(wordsEmails()).toHaveLength(1)
+  })
+
+  test.each([PHRASE, `${MISSILES}. ${PHRASE} ביישוב בצפון`])('another phrase still sends by words during an operation: %s', async text => {
+    await startInOperation()
+    await read(text)
     expect(wordsEmails()).toHaveLength(1)
   })
 

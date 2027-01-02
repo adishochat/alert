@@ -156,12 +156,17 @@ test('the alert a report is like is kept only as "a" and a number', () => {
   expect(['a12', 'e12', 'a', 'a1 x', 12, undefined].map(like)).toEqual(['a12', null, null, null, null, null])
 })
 
+test('only a real true makes a report planned', () => {
+  const planned = (value: unknown) => readHits({ hits: [{ ...entry, planned: value }] }, asked).hits[0]!.planned
+  expect([true, false, 'true', 1, undefined].map(planned)).toEqual([true, false, false, false, false])
+})
+
 test('the schema is the tested one', () => {
-  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"like":{"type":["string","null"]},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","neighbor","whole_country","other","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","like","area","when","sure","title","official"]}}},"required":["hits"]}')
+  expect(JSON.stringify(answerSchema)).toBe('{"type":"object","properties":{"hits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"kind":{"type":"string","enum":["new","same","bigger","cleared"]},"event":{"type":["string","null"]},"like":{"type":["string","null"]},"planned":{"type":"boolean"},"area":{"type":"string","enum":["north","west_bank","gaza_border","east","center","neighbor","whole_country","other","unknown"]},"when":{"type":"string","enum":["now","earlier","unclear"]},"sure":{"type":"integer"},"title":{"type":"string"},"official":{"type":"boolean"}},"required":["id","kind","event","like","planned","area","when","sure","title","official"]}}},"required":["hits"]}')
 })
 
 const asked = [post('a', '17:00', 'סוד ראשון'), post('b', '17:01', 'סוד שני')]
-const entry = { id: 0, kind: 'new', event: null, like: null, area: 'north', when: 'now', sure: 80, title: 'ירי בצפון', official: false }
+const entry = { id: 0, kind: 'new', event: null, like: null, planned: false, area: 'north', when: 'now', sure: 80, title: 'ירי בצפון', official: false }
 
 test.each(['neighbor', 'whole_country', 'other'])('the area %s is kept', area => {
   expect(readHits({ hits: [{ ...entry, area }] }, asked).hits).toMatchObject([{ area }])
@@ -200,7 +205,7 @@ test('a broken entry leaves its id free', () => {
 test('a missing event, title or official becomes null, "" or false; a bad area becomes unknown and a bad time unclear', () => {
   const { hits } = readHits({ hits: [{ id: 0, kind: 'same', sure: 50 }] }, asked)
   expect(hits).toEqual([{
-    post: asked[0], kind: 'same', event: null, like: null, area: 'unknown', when: 'unclear', sure: 50, title: '', official: false,
+    post: asked[0], kind: 'same', event: null, like: null, planned: false, area: 'unknown', when: 'unclear', sure: 50, title: '', official: false,
   }])
   const [bad] = readHits({ hits: [{ ...entry, event: 'e1; x', area: 'mars', when: 'soon', title: 7, official: 'true' }] }, asked).hits
   expect(bad).toMatchObject({ event: null, area: 'unknown', when: 'unclear', title: '', official: false })

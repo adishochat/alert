@@ -1,6 +1,7 @@
 // The event memory: the only place that opens events and decides to send.
 import { HOUR, MINUTE } from './clock.ts'
 import type { AnswerRow, Area, By, EmailKind, EngineName, EventRow, Kind, Outcome, Post, Store, When } from './store.ts'
+import { reportsInvaders } from './words.ts'
 
 export const WEAK_MARGIN = 15, SECOND_CHANNEL_MS = 10 * MINUTE, SAME_AREA_MS = HOUR
 // Channels go on repeating a report after it was ruled out, and engines call that `same` or `bigger`: on 30 Nov 2026 one
@@ -26,6 +27,7 @@ export interface Hit {
   post: Post; kind: Kind
   event: string | null                                   // "e12" = an open event; "p3" = the event of post 3 in the same answer
   like: string | null                                    // "a12" = it's like the alert about event 12
+  planned: boolean                                       // it's part of an operation that Israel or the US began, or comes of one
   area: Area; when: When; sure: number; title: string; official: boolean
 }
 export interface Answer { by: By; askedAt: number; posts: Post[]; hits: Hit[] }     // posts: all that were asked about, numbered from 0
@@ -90,11 +92,14 @@ function decide(r: Reading, i: number): Decision {
 
 // 1. Strength
 
-function strengthOf(r: Reading, hit: Hit): 'strong' | 'weak' | 'earlier' | 'below_bar' {
+function strengthOf(r: Reading, hit: Hit): 'strong' | 'weak' | 'earlier' | 'below_bar' | 'planned' {
   if (r.by === 'words') return 'strong'
   const bar = r.d.bar(r.by)
   if (hit.kind === 'cleared') return hit.sure >= bar ? 'strong' : 'below_bar'
   if (hit.sure < bar - WEAK_MARGIN) return 'below_bar'
+  // The engines give these high scores all the same. On 2 Jan 2027 an operation in Iran and the answer to it sent nine emails.
+  // But no operation explains attackers on the ground, and a slip of an engine must not silence them.
+  if (hit.planned && !reportsInvaders(hit.post.text)) return 'planned'
   if (hit.when === 'earlier') return 'earlier'
   return hit.sure >= bar && hit.when === 'now' ? 'strong' : 'weak'
 }
@@ -356,7 +361,9 @@ function newestOf(votes: Vote[]): Vote {
 
 function send(turn: Turn, r: EmailRequest): Outcome {
   const { d } = turn, { store } = d
-  if (store.countEmails(turn.now - HOUR) >= HOURLY_CAP || store.countEmails(turn.now - 24 * HOUR) >= DAILY_CAP) {
+  // On a day of war the day's emails may be used up before attackers come in. The cap of an hour still holds for them.
+  const dayIsFull = store.countEmails(turn.now - 24 * HOUR) >= DAILY_CAP && !(r.kind === 'first' && reportsInvaders(r.post.text))
+  if (store.countEmails(turn.now - HOUR) >= HOURLY_CAP || dayIsFull) {
     turn.afterwards.push(() => d.onCap())
     return 'capped'
   }
